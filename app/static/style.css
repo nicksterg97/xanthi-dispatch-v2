@@ -5,3 +5,5 @@
 .map-provider-status{position:absolute;z-index:900;left:45px;right:10px;top:10px;padding:12px 14px;border:1px solid #d5e0dc;border-radius:10px;background:rgba(255,255,255,.96);color:#435a5b;font-size:12px;box-shadow:0 2px 8px #0001;pointer-events:none}
 
 .map-box .maplibregl-ctrl-attrib{font-size:10px;max-width:95%}.map-box .maplibregl-popup-content{font:13px/1.45 system-ui;color:#172b35}.fleet-map-popup>div{margin-top:4px;font-size:12px}.map-box .driver-map-marker,.map-box .store-map-marker{cursor:pointer}.map-provider-status{z-index:4}.map-box .maplibregl-ctrl-top-left{z-index:3}.map-box .maplibregl-canvas{outline:none}
+
+.center-brand{display:block;font-size:.73rem;font-weight:400;line-height:1.35;opacity:.8;margin-top:.25rem;overflow-wrap:anywhere;max-width:160px}

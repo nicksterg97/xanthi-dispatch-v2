@@ -33,6 +33,12 @@ def db():
 def one(c,q,args=()):return c.execute(q,args).fetchone()
 def allrows(c,q,args=()):return c.execute(q,args).fetchall()
 def fail(s,msg):raise HTTPException(s,msg)
+def tenant_mode(c):
+    return one(c,"SELECT to_regclass('public.centers') IS NOT NULL AS enabled")["enabled"]
+def set_scope(c,center_id):
+    # Transaction-local, set from server-authenticated identity, never request JSON.
+    c.execute("SELECT set_config('dispatch.center_id',%s,true)",(str(center_id),))
+def max_load(u):return u.get("max_active_orders",MAX_LOAD)
 def audit(c,uid,action,detail=""):c.execute("INSERT INTO audit(user_id,action,detail) VALUES(%s,%s,%s)",(uid,action,str(detail)[:500]))
 def event(c,uid,oid,action,detail=""):c.execute("INSERT INTO order_events(user_id,order_id,action,detail) VALUES(%s,%s,%s,%s)",(uid,oid,action,str(detail)[:500]))
 def settings(c,key):r=one(c,"SELECT value FROM settings WHERE key=%s",(key,));return r["value"] if r else None
@@ -41,16 +47,23 @@ def initialize():
         try:
             with db() as c:
                 c.execute("SELECT pg_advisory_xact_lock(6503087)")
-                c.execute((BASE/"schema.sql").read_text())
-                if not one(c,"SELECT id FROM users WHERE role='admin' LIMIT 1"):
-                    pw=validate_password(os.environ["INITIAL_ADMIN_PASSWORD"])
-                    c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'admin',%s,true)",(username(os.getenv("INITIAL_ADMIN_USER","admin")),"Διαχειριστής",password_hash(pw)))
+                multi=tenant_mode(c)
+                if multi:
+                    set_scope(c,0)
+                    if not one(c,"SELECT id FROM users WHERE role='superadmin' LIMIT 1"):
+                        pw=validate_password(os.environ.get("SUPER_ADMIN_PASSWORD"))
+                        c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'superadmin',%s,true)",(username(os.getenv("SUPER_ADMIN_USERNAME","platformadmin")),"Διαχειριστής Fleetora",password_hash(pw)))
+                else:
+                    c.execute((BASE/"schema.sql").read_text())
+                    if not one(c,"SELECT id FROM users WHERE role='admin' LIMIT 1"):
+                        pw=validate_password(os.environ["INITIAL_ADMIN_PASSWORD"])
+                        c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'admin',%s,true)",(username(os.getenv("INITIAL_ADMIN_USER","admin")),"Διαχειριστής",password_hash(pw)))
                 if not settings(c,"vapid_private"):
                     key=ec.generate_private_key(ec.SECP256R1())
                     priv=key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()).decode()
                     pub=base64.urlsafe_b64encode(key.public_key().public_bytes(serialization.Encoding.X962,serialization.PublicFormat.UncompressedPoint)).decode().rstrip("=")
                     c.execute("INSERT INTO settings(key,value) VALUES ('vapid_private',%s),('vapid_public',%s)",(priv,pub))
-                c.execute("DELETE FROM sessions WHERE expires_at < now()")
+                if not multi:c.execute("DELETE FROM sessions WHERE expires_at < now()")
             return
         except (psycopg.OperationalError,psycopg.InterfaceError):
             if k==59:raise
@@ -59,7 +72,7 @@ def initialize():
 async def lifespan(app):
     await run_in_threadpool(initialize)
     yield
-app=FastAPI(title="Xanthi Dispatch",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
+app=FastAPI(title="Fleetora",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 @app.middleware("http")
 async def headers(req,call_next):
     resp=await call_next(req)
@@ -73,6 +86,8 @@ async def headers(req,call_next):
     resp.headers["Permissions-Policy"]="geolocation=(self)"
     resp.headers["Content-Security-Policy"]="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tiles.openfreemap.org https://api.maptiler.com; connect-src 'self' https://tiles.openfreemap.org https://api.maptiler.com; worker-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'self'; object-src 'none'"
     return resp
+@app.exception_handler(psycopg.errors.InsufficientPrivilege)
+async def scope_error(req,e):return JSONResponse({"detail":"Δεν επιτρέπεται η πρόσβαση σε αυτά τα δεδομένα."},403)
 @app.exception_handler(ValueError)
 async def value_error(req,e):return JSONResponse({"detail":str(e)},400)
 @app.exception_handler(psycopg.errors.UniqueViolation)
@@ -84,8 +99,12 @@ async def deadlock(req,e):return JSONResponse({"detail":"Ταυτόχρονη α
 def checked(c,req,roles=None,mutate=False,allow_change=False):
     sid=req.cookies.get("sid","")
     if len(sid)<30 or len(sid)>120:fail(401,"Συνδεθείτε.")
-    u=one(c,"""SELECT u.id,u.username,u.name,u.role,u.store_id,u.phone,u.must_change,u.enabled,u.session_version,s.csrf
-      FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s AND s.expires_at>now() AND s.version=u.session_version AND u.enabled""",(digest(sid),))
+    if tenant_mode(c):
+        u=one(c,"SELECT * FROM public.dispatch_auth_session(%s)",(digest(sid),))
+        if u:set_scope(c,u["center_id"])
+    else:
+        u=one(c,"""SELECT u.id,u.username,u.name,u.role,u.store_id,u.phone,u.must_change,u.enabled,u.session_version,s.csrf
+          FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=%s AND s.expires_at>now() AND s.version=u.session_version AND u.enabled""",(digest(sid),))
     if not u:fail(401,"Η σύνδεση έληξε.")
     if roles and u["role"] not in roles:fail(403,"Δεν έχετε πρόσβαση.")
     if u["must_change"] and not allow_change:fail(428,"Αλλάξτε τον προσωρινό κωδικό.")
@@ -103,8 +122,8 @@ def throttle(key,maximum,seconds):
         LIMITS[key]=(count+1,end)
 @app.get("/health")
 def health():
-    with db() as c:c.execute("SELECT 1")
-    return {"ok":True,"database":"PostgreSQL"}
+    with db() as c:multi=tenant_mode(c)
+    return {"ok":True,"database":"PostgreSQL","product":"Fleetora","tenant_mode":multi}
 @app.get("/")
 def index():return FileResponse(BASE/"static/index.html")
 @app.get("/sw.js")
@@ -120,8 +139,10 @@ def login(req:Request,b:dict):
     un=username(b.get("username",""));pw=b.get("password","")
     throttle("login:"+ip,80,900);throttle("user:"+un,12,900)
     with db() as c:
-        u=one(c,"SELECT * FROM users WHERE username=%s AND enabled",(un,))
+        multi=tenant_mode(c)
+        u=one(c,"SELECT * FROM public.dispatch_auth_login(%s)" if multi else "SELECT * FROM users WHERE username=%s AND enabled",(un,))
         if not u or not password_ok(pw,u["password_hash"]):fail(401,"Λανθασμένα στοιχεία σύνδεσης.")
+        if multi:set_scope(c,u["center_id"])
         sid=token();csrf=token()
         c.execute("DELETE FROM sessions WHERE expires_at < now()")
         c.execute("INSERT INTO sessions(token_hash,user_id,csrf,version,expires_at) VALUES(%s,%s,%s,%s,now()+interval '12 hours')",(digest(sid),u["id"],csrf,u["session_version"]))
@@ -177,8 +198,10 @@ def orders(c,u,start=None,end=None):
 def state(req:Request):
     with db() as c:
         u=checked(c,req)
+        if u["role"]=="superadmin":
+            return {"user":u,"orders":[],"centers":platform_centers(c)}
         o=orders(c,u)
-        d={"user":u,"orders":o,"max_load":MAX_LOAD,"gps_stale_seconds":180}
+        d={"user":u,"orders":o,"max_load":max_load(u),"gps_stale_seconds":180}
         if u["role"] in ("admin","dispatch"):
             ds=drivers(c)
             for x in ds:x["gps_fresh"]=bool(x["fix_at"] and fresh(x["fix_at"]))
@@ -258,10 +281,10 @@ def new_order(req:Request,b:dict):
 @app.get("/api/suggest/{oid}")
 def suggest(req:Request,oid:int):
     with db() as c:
-        checked(c,req,{"admin","dispatch"})
+        u=checked(c,req,{"admin","dispatch"})
         o=one(c,"SELECT s.lat,s.lon FROM orders o JOIN stores s ON s.id=o.store_id WHERE o.id=%s",(oid,))
         if not o:fail(404,"Δεν βρέθηκε.")
-        ranked=ranking(drivers(c),o,MAX_LOAD)
+        ranked=ranking(drivers(c),o,max_load(u))
         if o["lat"] is not None and one(c,"SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='postgis') available")["available"]:
             for d in ranked:
                 if d["km"] is not None:
@@ -274,10 +297,14 @@ def valid_endpoint(e):
         p=urlparse(e);h=p.hostname or ""
         return p.scheme=="https" and not p.username and not p.password and p.port in (None,443) and (h=="fcm.googleapis.com" or h=="web.push.apple.com" or h.endswith(".push.apple.com") or h=="updates.push.services.mozilla.com" or h.endswith(".push.services.mozilla.com") or h.endswith(".notify.windows.com"))
     except ValueError:return False
-def notify_driver(uid,oid):
+def notify_driver(uid,oid,center_id=None):
     if not VAPID_EMAIL:return
     try:
         with db() as c:
+            if tenant_mode(c):
+                if center_id is None:return
+                set_scope(c,center_id)
+                if not one(c,"SELECT id FROM centers WHERE id=%s AND active",(center_id,)):return
             subs=allrows(c,"SELECT * FROM push_subscriptions WHERE user_id=%s",(uid,));pem=settings(c,"vapid_private")
         with tempfile.NamedTemporaryFile(mode="w",suffix=".pem") as f:
             f.write(pem);f.flush()
@@ -286,7 +313,11 @@ def notify_driver(uid,oid):
                 try:webpush(subscription_info=s["subscription"],data=json.dumps({"title":"Νέα ανάθεση","body":f"Παραγγελία #{oid} — ανοίξτε την εφαρμογή όταν είστε σταματημένοι.","order_id":oid},ensure_ascii=False),vapid_private_key=f.name,vapid_claims={"sub":"mailto:"+VAPID_EMAIL},ttl=120,timeout=8)
                 except WebPushException as e:
                     if e.response is not None and e.response.status_code in (404,410):
-                        with db() as c:c.execute("DELETE FROM push_subscriptions WHERE id=%s",(s["id"],))
+                        with db() as c:
+                            if tenant_mode(c):
+                                if center_id is None:continue
+                                set_scope(c,center_id)
+                            c.execute("DELETE FROM push_subscriptions WHERE id=%s",(s["id"],))
                     else:log.warning("Push delivery failed for driver id=%s",uid)
                 except Exception:log.warning("Push delivery failed for driver id=%s",uid)
     except Exception:log.warning("Push unavailable for driver id=%s",uid)
@@ -299,17 +330,17 @@ def assign(req:Request,b:dict,tasks:BackgroundTasks):
         did=int(b["driver_id"]) if b.get("driver_id") else None
         if not did:
             st=one(c,"SELECT lat,lon FROM stores WHERE id=%s",(o["store_id"],))
-            choices=ranking(drivers(c),st,MAX_LOAD)
+            choices=ranking(drivers(c),st,max_load(u))
             choices=[x for x in choices if x["km"] is not None and x["gps_fresh"]]
             if not choices:fail(409,"Δεν υπάρχει διαθέσιμος διανομέας με πρόσφατο GPS και γεωγραφική θέση καταστήματος. Επιλέξτε χειροκίνητα.")
             did=choices[0]["id"]
         drv=one(c,"SELECT id,enabled,role FROM users WHERE id=%s FOR UPDATE",(did,))
         if not drv or not drv["enabled"] or drv["role"]!="driver" or not one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL",(did,)):fail(409,"Ο διανομέας δεν βρίσκεται σε ενεργή βάρδια.")
         n=one(c,"SELECT count(*) n FROM orders WHERE driver_id=%s AND status=ANY(%s) AND id<>%s",(did,list(ACTIVE),oid))["n"]
-        if n>=MAX_LOAD:fail(409,"Ο διανομέας έχει μέγιστο φόρτο.")
+        if n>=max_load(u):fail(409,"Ο διανομέας έχει μέγιστο φόρτο.")
         c.execute("UPDATE orders SET status='ASSIGNED',driver_id=%s,assigned_at=now(),accepted_at=NULL,picked_up_at=NULL,updated_at=now() WHERE id=%s",(did,oid))
         event(c,u["id"],oid,"ASSIGNED",f"driver:{did}; previous:{o['driver_id']}")
-    tasks.add_task(notify_driver,did,oid)
+    tasks.add_task(notify_driver,did,oid,u.get("center_id"))
     return {"ok":True,"driver_id":did}
 @app.post("/api/status")
 def status(req:Request,b:dict):
@@ -413,8 +444,10 @@ def native_gps(payload):
     if not re.fullmatch(r"[a-f0-9]{48}",ident):fail(403,"Invalid tracker")
     throttle("track:"+digest(ident),120,60)
     with db() as c:
-        u=one(c,"SELECT id FROM users WHERE tracker_hash=%s AND role='driver' AND enabled",(digest(ident),))
+        multi=tenant_mode(c)
+        u=one(c,"SELECT * FROM public.dispatch_auth_tracker(%s)" if multi else "SELECT id FROM users WHERE tracker_hash=%s AND role='driver' AND enabled",(digest(ident),))
         if not u:fail(403,"Invalid tracker")
+        if multi:set_scope(c,u["center_id"])
         if str(payload.get("valid","true")).lower() in ("false","0"):return False
         la=payload.get("lat",payload.get("latitude"));lo=payload.get("lon",payload.get("longitude"))
         if isinstance(loc,str) and "," in loc and la is None:la,lo=loc.split(",",1)
@@ -496,4 +529,65 @@ def report_csv(req:Request,start:str,end:str):
         return "'"+s if s[:1] in ("=","+","-","@","\t","\r") else s
     for o in r["orders"]:w.writerow([o["id"],safe(o["store_name"]),safe(o["driver_name"]),o["status"],o["created_at"],o["delivered_at"] or "",o["payment"],o["cash"],o["delivery_fee"],o["settled_at"] or ""])
     return Response(out.getvalue().encode("utf-8-sig"),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=dispatch-report.csv"})
+def platform_centers(c):
+    centers=allrows(c,"SELECT * FROM centers WHERE id>0 ORDER BY name,id")
+    for center in centers:
+        set_scope(c,center["id"])
+        center.update(one(c,"""SELECT
+          (SELECT count(*) FROM users WHERE role='driver' AND enabled) drivers,
+          (SELECT count(*) FROM stores WHERE active) stores,
+          (SELECT count(*) FROM orders WHERE created_at >= (date_trunc('day',now() AT TIME ZONE 'Europe/Athens') AT TIME ZONE 'Europe/Athens')) orders_today,
+          (SELECT count(*) FROM shifts WHERE ended_at IS NULL) on_shift"""))
+    set_scope(c,0)
+    return centers
+
+def center_fields(b):
+    slug=str(b.get("slug","")).strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,47}",slug):fail(400,"Το slug χρειάζεται 2–48 λατινικούς χαρακτήρες, αριθμούς ή παύλες.")
+    lat,lon=coords(b.get("map_lat"),b.get("map_lon"))
+    try:load=int(b.get("max_active_orders",2));zoom=int(b.get("map_zoom",6))
+    except (ValueError,TypeError):fail(400,"Μη έγκυρες ρυθμίσεις χάρτη ή φόρτου.")
+    if not 1<=load<=20 or not 2<=zoom<=19:fail(400,"Φόρτος 1–20, zoom 2–19.")
+    return (slug,text(b.get("name"),100,True),load,lat,lon,zoom)
+
+@app.post("/api/platform/center")
+def platform_save(req:Request,b:dict):
+    with db() as c:
+        u=checked(c,req,{"superadmin"},True);fields=center_fields(b)
+        if b.get("id"):
+            cid=int(b["id"])
+            if cid<=0:fail(400,"Μη έγκυρο κέντρο.")
+            active=b.get("active",True) is True
+            r=one(c,"UPDATE centers SET slug=%s,name=%s,max_active_orders=%s,map_lat=%s,map_lon=%s,map_zoom=%s,active=%s WHERE id=%s RETURNING id",(*fields,active,cid))
+            if not r:fail(404,"Δεν βρέθηκε κέντρο.")
+            if not active:
+                set_scope(c,cid)
+                c.execute("DELETE FROM sessions")
+                c.execute("DELETE FROM push_subscriptions")
+                set_scope(c,0)
+            audit(c,u["id"],"CENTER_UPDATED",cid)
+            return r
+        cid=one(c,"INSERT INTO centers(slug,name,max_active_orders,map_lat,map_lon,map_zoom) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",fields)["id"]
+        set_scope(c,cid)
+        temp="Fl-"+secrets.token_urlsafe(18)
+        un=username(b.get("admin_username"))
+        c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'admin',%s,true)",(un,text(b.get("admin_name"),100,True),password_hash(temp)))
+        set_scope(c,0)
+        audit(c,u["id"],"CENTER_CREATED",cid)
+        return {"id":cid,"username":un,"temporary_password":temp}
+
+@app.post("/api/platform/admin-reset")
+def platform_admin_reset(req:Request,b:dict):
+    with db() as c:
+        u=checked(c,req,{"superadmin"},True);cid=int(b["center_id"])
+        if cid<=0 or not one(c,"SELECT id FROM centers WHERE id=%s",(cid,)):fail(404,"Δεν βρέθηκε κέντρο.")
+        set_scope(c,cid)
+        un=username(b.get("username"));temp="Fl-"+secrets.token_urlsafe(18)
+        r=one(c,"UPDATE users SET password_hash=%s,must_change=true,session_version=session_version+1,enabled=true WHERE role='admin' AND username=%s RETURNING id",(password_hash(temp),un))
+        if not r:fail(404,"Δεν βρέθηκε διαχειριστής του κέντρου.")
+        c.execute("DELETE FROM sessions WHERE user_id=%s",(r["id"],))
+        set_scope(c,0)
+        audit(c,u["id"],"CENTER_ADMIN_RESET",cid)
+        return {"username":un,"temporary_password":temp}
+
 app.mount("/static",StaticFiles(directory=BASE/"static"),name="static")

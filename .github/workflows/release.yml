@@ -1,17 +1,39 @@
 name: CI and NAS release
 on:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 concurrency:
-  group: xanthi-dispatch-nas-release
+  group: xanthi-dispatch-nas-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  publish:
-    if: github.ref == 'refs/heads/main'
+  test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: dispatch
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-ci-root-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d dispatch"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DB_HOST: 127.0.0.1
+      DB_PORT: '5432'
+      DB_NAME: dispatch
+      DB_USER: dispatch_app
+      DB_PASSWORD: local-ci-app-only
+      FLEETORA_TEST_ROOT_DSN: postgresql://postgres:local-ci-root-only@127.0.0.1:5432/dispatch
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,26 +43,48 @@ jobs:
           python-version: '3.12'
           cache: pip
           cache-dependency-path: app/requirements.txt
-      - name: Install pinned dependencies
-        run: python -m pip install -r app/requirements.txt
-      - name: Test backend, runtime and frontend
+      - name: Install pinned dependencies and test-only HTTP client
+        run: python -m pip install -r app/requirements.txt httpx==0.28.1
+      - name: Prepare disposable integration database
+        run: |
+          python - <<'PY'
+          import os, psycopg
+          with psycopg.connect(os.environ["FLEETORA_TEST_ROOT_DSN"]) as c:
+              c.execute("CREATE ROLE dispatch_app LOGIN PASSWORD 'local-ci-app-only' NOSUPERUSER NOCREATEDB NOCREATEROLE")
+              c.execute("ALTER DATABASE dispatch OWNER TO dispatch_app")
+              c.execute("GRANT USAGE,CREATE ON SCHEMA public TO dispatch_app")
+          PY
+      - name: Test backend, tenant migration, runtime and frontend
         run: |
           cd app
-          python -m unittest -v test_logic
+          python -m unittest -v test_logic test_tenants
           python -m py_compile main.py logic.py
           python -c "import main"
           node --check static/app.js
           node --check static/sw.js
           cd ..
           python -m unittest discover -s runtime -p 'test_*.py' -v
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Create app bundle
         run: python scripts/make-release.py
-      - name: Publish release (private repository)
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release create "deploy-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
             dist/app-release.zip dist/app-release.sha256 \
-            --target "$GITHUB_SHA" --latest --title "NAS release ${GITHUB_RUN_NUMBER}" \
+            --target "$GITHUB_SHA" --latest --title "Fleetora NAS release ${GITHUB_RUN_NUMBER}" \
             --notes "Automated tested release from main at $GITHUB_SHA"

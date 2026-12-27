@@ -1,4 +1,6 @@
-# Xanthi Dispatch Pro V2 — QNAP Container Station
+# Fleetora — Fleet & Delivery Management
+
+**Υφιστάμενη εγκατάσταση / GitHub CI/CD:** για την ασφαλή πολυκεντρική αναβάθμιση, ακολούθησε το [MIGRATION-FLEETORA.md](MIGRATION-FLEETORA.md). Τα τεχνικά ονόματα xanthi-dispatch-v2 και των volumes μένουν ίδια ώστε να μην χαθεί η σύνδεση στο NAS. Οι παρακάτω αρχικές οδηγίες της V2 διατηρούνται ως ιστορικό εγκατάστασης, όχι ως απαίτηση δημιουργίας νέου container.
 Πλήρης έκδοση του υπάρχοντος Pro με PostgreSQL 16, Docker, χάρτη OpenFreeMap/MapLibre, offline Python wheels και προαιρετικό GitHub CI/CD. Όλα τα βήματα στον NAS γίνονται από QTS File Station και Container Station. Δεν χρειάζεται SSH, Docker socket, privileged container ή GitHub self-hosted runner.
 
 ## 1. Νέα εγκατάσταση — ασφαλής δοκιμή δίπλα στο παλιό app
@@ -29,14 +31,14 @@
 
 **Α. Repository**
 1. Στον PC κάνε extract το project. Άνοιξε GitHub Desktop (https://desktop.github.com/) → File → Add local repository. Επίλεξε τον φάκελο που περιέχει app/, .github/ και compose-qnap.example.yml (αν δεν έχει repo, επέλεξε Create repository here).
-2. Commit και Publish repository ως **Private**, π.χ. `xanthi-dispatch`, branch `main`. Χρησιμοποίησε Git/GitHub Desktop (όχι drag όλων των files στο github.com), για να εφαρμοστεί .gitignore. Το Git αγνοεί wheelhouse/, backups/, πραγματικά secrets, dumps, .env, private keys. Το ξεχωριστό έτοιμο YAML είναι εκτός ZIP και **δεν ανεβαίνει στο repository**. Το repo έχει μόνο YAML templates με τυπικά placeholders.
+2. Commit και Publish repository ως **Private**, π.χ. `xanthi-dispatch-v2`, branch `main`. Χρησιμοποίησε Git/GitHub Desktop (όχι drag όλων των files στο github.com), για να εφαρμοστεί .gitignore. Το Git αγνοεί wheelhouse/, backups/, πραγματικά secrets, dumps, .env, private keys. Το ξεχωριστό έτοιμο YAML είναι εκτός ZIP και **δεν ανεβαίνει στο repository**. Το repo έχει μόνο YAML templates με τυπικά placeholders.
 3. Actions → CI and NAS release → Run workflow (main), ή push στο main. Δες ότι δημιουργήθηκε release `deploy-<run>-<attempt>` με app-release.zip και app-release.sha256. Αν το repository δεν επιτρέπει write του GITHUB_TOKEN για contents, έλεγξε Settings → Actions → General και την πολιτική organization. Μην δώσεις περισσότερα permissions από όσα χρειάζονται.
 
 **Β. Token μόνο για read**
 GitHub → Settings λογαριασμού → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
-- Name: xanthi-nas-release-reader
+- Name: fleetora-nas-release-reader
 - Expiration: π.χ. 90 days (βάλε υπενθύμιση για ανανέωση).
-- Repository access: Only select repositories → xanthi-dispatch.
+- Repository access: Only select repositories → xanthi-dispatch-v2.
 - Repository permissions → Contents: **Read-only** (Metadata read είναι αυτόματο).
 - Generate token και αντίγραψέ το μόνο σε ιδιωτικό χώρο.
 Μη χρησιμοποιήσεις classic full-access token. Το token δεν πρέπει να βρίσκεται σε GitHub Actions secrets ή στον κώδικα· χρησιμοποιείται μόνο από το NAS για ανάγνωση της private release μέσω GitHub API. Ο GitHub-hosted runner χρησιμοποιεί το δικό του προσωρινό GITHUB_TOKEN.
@@ -44,7 +46,7 @@ GitHub → Settings λογαριασμού → Developer settings → Personal a
 **Γ. Container Station**
 Applications → xanthi-dispatch-v2 → Edit dropdown → Recreate. Κράτησε ακριβώς τα υπάρχοντα volumes, DB passwords και υπόλοιπες ρυθμίσεις. Στο app environment άλλαξε μόνο:
 ```yaml
-GITHUB_REPOSITORY: "YOUR_GITHUB_USERNAME/xanthi-dispatch"
+GITHUB_REPOSITORY: "YOUR_GITHUB_USERNAME/xanthi-dispatch-v2"
 GITHUB_READ_TOKEN: "YOUR_FINE_GRAINED_READ_ONLY_TOKEN"
 UPDATE_INTERVAL_SECONDS: "300"
 USE_BUNDLED_APP: "false"
@@ -60,8 +62,8 @@ Validate και Update. Logs: `GitHub automatic updates enabled.` και `Releas
 ## 4. Μελλοντική δημόσια πρόσβαση μέσω Cloudflare
 Πρώτα βεβαιώσου για λειτουργία σε LAN/Tailscale, μετά μπορείς να εκθέσεις **μόνο** το app.
 1. Πρόσθεσε το domain στο Cloudflare και ενεργοποίησε DNS.
-2. Cloudflare One → Networking → Tunnels → Create tunnel → Cloudflared → Docker. Κράτησε ιδιωτικά το token. Route → Published application: subdomain dispatch, πραγματικό domain, HTTP service `app:8080`.
-3. Χρησιμοποίησε `compose-qnap-cloudflare.example.yml` ως αναφορά για Recreate της **ίδιας** εφαρμογής. Αντιγράφεις τους πραγματικούς υφιστάμενους DB/admin κωδικούς από το ιδιωτικό προηγούμενο YAML. Θέτεις PUBLIC_URL=https://dispatch.your-domain.gr, COOKIE_SECURE=true, TRUST_CLOUDFLARE=true, πραγματικό TUNNEL_TOKEN, VAPID_EMAIL και τα ίδια GitHub settings αν χρειάζονται. Το public app port αφαιρείται, έτσι δεν χρησιμοποιείς τοπικό HTTP για login μετά. Η DB παραμένει private στο Docker network. Μην κάνεις publish admin UI του NAS, Home Assistant ή PostgreSQL. Μην ανοίγεις router ports.
+2. Cloudflare One → Networking → Tunnels → Create tunnel → Cloudflared → Docker. Κράτησε ιδιωτικά το token. Route → Published application: subdomain fleetora, πραγματικό domain, HTTP service `app:8080`.
+3. Χρησιμοποίησε `compose-qnap-cloudflare.example.yml` ως αναφορά για Recreate της **ίδιας** εφαρμογής. Αντιγράφεις τους πραγματικούς υφιστάμενους DB/admin κωδικούς από το ιδιωτικό προηγούμενο YAML. Θέτεις PUBLIC_URL=https://fleetora.your-domain.gr, COOKIE_SECURE=true, TRUST_CLOUDFLARE=true, πραγματικό TUNNEL_TOKEN, VAPID_EMAIL και τα ίδια GitHub settings αν χρειάζονται. Το public app port αφαιρείται, έτσι δεν χρησιμοποιείς τοπικό HTTP για login μετά. Η DB παραμένει private στο Docker network. Μην κάνεις publish admin UI του NAS, Home Assistant ή PostgreSQL. Μην ανοίγεις router ports.
 4. Cloudflare: bypass cache για το hostname, HTTPS, χωρίς να βάλεις Access σε ολόκληρο το domain αν χρειάζεσαι Traccar Client/push με application-auth. Το Cloudflare τερματίζει TLS και cloudflared συνδέεται από μέσα. Πριν από πραγματικούς πελάτες χρειάζονται security, privacy, GDPR, uptime και load tests.
 5. GPS background: χρησιμοποίησε τον υπάρχοντα μηχανισμό Traccar Client που στέλνει προς /gps, όχι ξεχωριστό Traccar server. Το app δημιουργεί το URL/identifier ανά driver. Απαιτεί δοκιμή πραγματικής κινητής συσκευής, HTTPS, push permissions. Στο HTTP IP του NAS η γεωεντόπιση browser μπορεί να είναι απενεργοποιημένη. 
 6. Το NAS είναι προσωπική υποδομή. Δεν προτείνεται ως μακροπρόθεσμο production για τρίτους χωρίς ξεχωριστή απομόνωση, offsite backups, επαγγελματική σύνδεση/UPS, ενημερώσεις και συμφωνημένη πολιτική ασφάλειας/διαθεσιμότητας. Δεν δημιουργούμε δημόσιο δικαίωμα πρόσβασης προσωπικών αρχείων.
