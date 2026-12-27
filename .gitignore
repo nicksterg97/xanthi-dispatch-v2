@@ -1,0 +1,19 @@
+# Never publish local credentials, runtime or backups.
+.env
+.env.*
+!.env.example
+*.local.yml
+*.local.yaml
+INITIAL-ADMIN*
+*.pem
+*.key
+*.dump
+*.sql.gz
+backups/
+wheelhouse/
+runtime-state/
+__pycache__/
+*.pyc
+.DS_Store
+.vscode/
+dist/
