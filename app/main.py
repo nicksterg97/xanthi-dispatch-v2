@@ -14,6 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from logic import *
+from mailer import email_address, smtp_config, credential_result
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import webpush, WebPushException
@@ -48,13 +49,18 @@ def initialize():
             with db() as c:
                 c.execute("SELECT pg_advisory_xact_lock(6503087)")
                 multi=tenant_mode(c)
+                if os.getenv("MULTI_TENANT","false").lower() in ("true","1") and not multi:
+                    raise RuntimeError("MULTI_TENANT enabled but database migration is missing; see DEPLOY-MULTITENANT-EMAIL.md.")
                 if multi:
+                    if not one(c,"SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='email'"):
+                        raise RuntimeError("Run migrations/002-user-email.sql as postgres before updating multi-tenant Fleetora.")
                     set_scope(c,0)
                     if not one(c,"SELECT id FROM users WHERE role='superadmin' LIMIT 1"):
                         pw=validate_password(os.environ.get("SUPER_ADMIN_PASSWORD"))
                         c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'superadmin',%s,true)",(username(os.getenv("SUPER_ADMIN_USERNAME","platformadmin")),"Διαχειριστής Fleetora",password_hash(pw)))
                 else:
                     c.execute((BASE/"schema.sql").read_text())
+                    c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''")
                     if not one(c,"SELECT id FROM users WHERE role='admin' LIMIT 1"):
                         pw=validate_password(os.environ["INITIAL_ADMIN_PASSWORD"])
                         c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'admin',%s,true)",(username(os.getenv("INITIAL_ADMIN_USER","admin")),"Διαχειριστής",password_hash(pw)))
@@ -199,7 +205,7 @@ def state(req:Request):
     with db() as c:
         u=checked(c,req)
         if u["role"]=="superadmin":
-            return {"user":u,"orders":[],"centers":platform_centers(c)}
+            return {"user":u,"orders":[],"centers":platform_centers(c),"email_configured":bool(smtp_config())}
         o=orders(c,u)
         d={"user":u,"orders":o,"max_load":max_load(u),"gps_stale_seconds":180}
         if u["role"] in ("admin","dispatch"):
@@ -209,7 +215,9 @@ def state(req:Request):
             # MapTiler browser-origin key, not a private server credential.
             d["map_config"]={"provider":"maptiler","key":MAPTILER_API_KEY} if MAPTILER_API_KEY else {"provider":"openfreemap"}
             d["audit"]=allrows(c,"SELECT a.action,a.detail,a.at,u.name FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 50") if u["role"]=="admin" else []
-            if u["role"]=="admin":d["users"]=allrows(c,"SELECT id,username,name,role,enabled,phone,store_id,must_change FROM users ORDER BY name")
+            if u["role"]=="admin":
+                d["users"]=allrows(c,"SELECT id,username,name,role,enabled,phone,email,store_id,must_change FROM users ORDER BY name")
+                d["email_configured"]=bool(smtp_config())
         elif u["role"]=="driver":
             x=one(c,"""SELECT u.id,u.name,s.id shift_id,s.started_at,s.distance_m,p.lat,p.lon,p.source,p.fix_at,
                  (u.tracker_hash IS NOT NULL) tracker_configured FROM users u LEFT JOIN shifts s ON s.driver_id=u.id AND s.ended_at IS NULL LEFT JOIN last_positions p ON p.driver_id=u.id AND p.shift_id=s.id WHERE u.id=%s""",(u["id"],))
@@ -243,25 +251,28 @@ def user_save(req:Request,b:dict):
             enabled=bool(b.get("enabled",True))
             if not enabled and (old["id"]==u["id"] or (r=="admin" and one(c,"SELECT count(*) n FROM users WHERE role='admin' AND enabled")["n"]<=1)):fail(409,"Δεν επιτρέπεται η απενεργοποίηση του τελευταίου διαχειριστή.")
             if not enabled and (one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL",(old["id"],)) or one(c,"SELECT id FROM orders WHERE driver_id=%s AND status=ANY(%s)",(old["id"],list(ACTIVE)))):fail(409,"Λήξτε πρώτα τη βάρδια και ολοκληρώστε τις εκκρεμότητες.")
-            c.execute("UPDATE users SET name=%s,phone=%s,enabled=%s WHERE id=%s",(name,phone,enabled,old["id"]))
+            email=email_address(b.get("email",old["email"]))
+            c.execute("UPDATE users SET name=%s,phone=%s,email=%s,enabled=%s WHERE id=%s",(name,phone,email,enabled,old["id"]))
             if not enabled:c.execute("DELETE FROM sessions WHERE user_id=%s",(old["id"],));c.execute("DELETE FROM push_subscriptions WHERE user_id=%s",(old["id"],))
-            uid=old["id"];temp=None
+            uid=old["id"];temp=None;un=old["username"]
         else:
             temp=validate_password(b.get("password") or ("Xd-"+secrets.token_urlsafe(15)))
-            uid=one(c,"INSERT INTO users(username,name,role,store_id,phone,password_hash) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(username(b.get("username")),name,r,st,phone,password_hash(temp)))["id"]
+            email=email_address(b.get("email"));un=username(b.get("username"))
+            uid=one(c,"INSERT INTO users(username,name,role,store_id,phone,email,password_hash,must_change) VALUES(%s,%s,%s,%s,%s,%s,%s,true) RETURNING id",(un,name,r,st,phone,email,password_hash(temp)))["id"]
         audit(c,u["id"],"USER_SAVED",uid)
-        return {"id":uid,"temporary_password":temp}
+        # SMTP runs only after a successful transaction commit.
+    return {"id":uid,**(credential_result(email,un,temp) if temp else {"temporary_password":None})}
 @app.post("/api/users/reset")
 def reset_password(req:Request,b:dict):
     with db() as c:
         u=checked(c,req,{"admin"},True);uid=int(b["id"])
         if uid==u["id"]:fail(400,"Χρησιμοποιήστε την αλλαγή δικού σας κωδικού.")
         temp="Xd-"+secrets.token_urlsafe(15)
-        result=c.execute("UPDATE users SET password_hash=%s,must_change=true,session_version=session_version+1,tracker_hash=NULL WHERE id=%s",(password_hash(temp),uid))
-        if not result.rowcount:fail(404,"Ο χρήστης δεν βρέθηκε.")
+        result=one(c,"UPDATE users SET password_hash=%s,must_change=true,session_version=session_version+1,tracker_hash=NULL WHERE id=%s RETURNING username,email",(password_hash(temp),uid))
+        if not result:fail(404,"Ο χρήστης δεν βρέθηκε.")
         c.execute("DELETE FROM sessions WHERE user_id=%s",(uid,));c.execute("DELETE FROM push_subscriptions WHERE user_id=%s",(uid,))
         audit(c,u["id"],"PASSWORD_RESET",uid)
-        return {"temporary_password":temp}
+        return {"id":uid,**credential_result(result["email"],result["username"],temp,reset=True)}
 @app.post("/api/order")
 def new_order(req:Request,b:dict):
     with db() as c:
@@ -571,10 +582,11 @@ def platform_save(req:Request,b:dict):
         set_scope(c,cid)
         temp="Fl-"+secrets.token_urlsafe(18)
         un=username(b.get("admin_username"))
-        c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'admin',%s,true)",(un,text(b.get("admin_name"),100,True),password_hash(temp)))
+        email=email_address(b.get("admin_email"))
+        c.execute("INSERT INTO users(username,name,role,email,password_hash,must_change) VALUES(%s,%s,'admin',%s,%s,true)",(un,text(b.get("admin_name"),100,True),email,password_hash(temp)))
         set_scope(c,0)
         audit(c,u["id"],"CENTER_CREATED",cid)
-        return {"id":cid,"username":un,"temporary_password":temp}
+        return {"id":cid,"username":un,**credential_result(email,un,temp)}
 
 @app.post("/api/platform/admin-reset")
 def platform_admin_reset(req:Request,b:dict):
@@ -583,11 +595,11 @@ def platform_admin_reset(req:Request,b:dict):
         if cid<=0 or not one(c,"SELECT id FROM centers WHERE id=%s",(cid,)):fail(404,"Δεν βρέθηκε κέντρο.")
         set_scope(c,cid)
         un=username(b.get("username"));temp="Fl-"+secrets.token_urlsafe(18)
-        r=one(c,"UPDATE users SET password_hash=%s,must_change=true,session_version=session_version+1,enabled=true WHERE role='admin' AND username=%s RETURNING id",(password_hash(temp),un))
+        r=one(c,"UPDATE users SET password_hash=%s,must_change=true,session_version=session_version+1,enabled=true WHERE role='admin' AND username=%s RETURNING id,email",(password_hash(temp),un))
         if not r:fail(404,"Δεν βρέθηκε διαχειριστής του κέντρου.")
         c.execute("DELETE FROM sessions WHERE user_id=%s",(r["id"],))
         set_scope(c,0)
         audit(c,u["id"],"CENTER_ADMIN_RESET",cid)
-        return {"username":un,"temporary_password":temp}
+        return {"username":un,**credential_result(r["email"],un,temp,reset=True)}
 
 app.mount("/static",StaticFiles(directory=BASE/"static"),name="static")

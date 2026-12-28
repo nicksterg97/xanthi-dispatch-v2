@@ -7,6 +7,7 @@ Install test-only httpx separately.
 """
 import os
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import psycopg
 from fastapi.testclient import TestClient
@@ -53,6 +54,7 @@ class MultiCenterIntegration(unittest.TestCase):
         migration=Path(__file__).resolve().parents[1]/"migrations/001-multi-center.sql"
         with psycopg.connect(ROOT_DSN,autocommit=True) as c:
             c.execute(migration.read_text())
+            c.execute(migration.with_name("002-user-email.sql").read_text())
         with TestClient(main.app) as a,TestClient(main.app) as p,TestClient(main.app) as b,TestClient(main.app) as bd:
             self.assertTrue(a.get("/health").json()["tenant_mode"])
             login(a,"admin",new)
@@ -117,6 +119,30 @@ class MultiCenterIntegration(unittest.TestCase):
             self.assertEqual(b.get("/api/state").status_code,401)
             login(b,"admin.b",reset["temporary_password"],"Local-test-admin-b-reset-952!")
             self.assertEqual(b.get("/api/state").status_code,200)
+            # Email address belongs to the scoped account. SMTP is mocked; no real mail.
+            with patch("mailer.deliver_credentials",return_value="sent") as send:
+                created=post(b,"/api/users",{"name":"Mail driver","username":"driver.mail","role":"driver","email":"mail@example.com"})
+                self.assertTrue(created["email_sent"])
+                self.assertIsNone(created["temporary_password"])
+                recipient,un,first_pw,_=send.call_args.args
+                self.assertEqual((recipient,un),("mail@example.com","driver.mail"))
+                self.assertNotIn("mail@example.com",str(state(a)["users"]))
+                self.assertEqual(next(x for x in state(b)["users"] if x["id"]==created["id"])["email"],recipient)
+                login(bd,"driver.mail",first_pw,"Local-mail-driver-changed-952!")
+                post(a,"/api/users/reset",{"id":created["id"]},404)
+                self.assertEqual(send.call_count,1)
+                post(b,"/api/users",{"id":created["id"],"role":"driver","name":"Mail driver","email":"new@example.com","enabled":True})
+                reset=post(b,"/api/users/reset",{"id":created["id"]})
+                self.assertTrue(reset["email_sent"])
+                self.assertIsNone(reset["temporary_password"])
+                recipient,un,second_pw,is_reset=send.call_args.args
+                self.assertEqual((recipient,un,is_reset),("new@example.com","driver.mail",True))
+                self.assertNotEqual(first_pw,second_pw)
+                self.assertEqual(bd.get("/api/state").status_code,401)
+                post(bd,"/api/login",{"username":"driver.mail","password":"Local-mail-driver-changed-952!"},401)
+                login(bd,"driver.mail",second_pw,"Local-mail-driver-reset-952!")
+                post(b,"/api/users",{"name":"Bad","username":"invalid.mail","role":"driver","email":"not email"},400)
+                self.assertEqual(send.call_count,2)
 
 if __name__=="__main__":
     unittest.main()

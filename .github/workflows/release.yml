@@ -57,8 +57,8 @@ jobs:
       - name: Test backend, tenant migration, runtime and frontend
         run: |
           cd app
-          python -m unittest -v test_logic test_tenants
-          python -m py_compile main.py logic.py
+          python -m unittest -v test_logic test_mailer test_tenants
+          python -m py_compile main.py logic.py mailer.py
           python -c "import main"
           node --check static/app.js
           node --check static/sw.js
