@@ -10,7 +10,7 @@ const num=v=>Number(v||0).toLocaleString("el-GR",{maximumFractionDigits:2});
 const time=v=>v?new Date(v).toLocaleString("el-GR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Athens"}):"—";
 const day=v=>new Date(v||Date.now()).toLocaleDateString("sv-SE",{timeZone:"Europe/Athens"});
 const status=o=>`<span class="status ${CL[o.status]||""}">${esc(ST[o.status]||o.status)}</span>`;
-const brand=()=>`<div class="brand"><div class="logo">↗</div><div><span>Fleetora</span>${me?.center_name&&me.role!=="superadmin"?`<small class="center-brand">${esc(me.center_name)}</small>`:""}</div></div>`;
+const brand=()=>`<div class="brand"><div class="logo">↗</div><div><span>Trexantiri</span>${me?.center_name&&me.role!=="superadmin"?`<small class="center-brand">${esc(me.center_name)}</small>`:""}</div></div>`;
 let me=null,data=null,tab="live",modal=null,selected=null,map=null,mapCenter=null,loading=false,seen=new Set(),toastTimer,gpsWatch=null,lastGps=0,reportData=null,reportStart=day(),reportEnd=day(),filter="",filterStatus="ALL",csrf="",publicTracker=null,changingPassword=false,markerLayer=new Map();
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),4200)}
 async function api(url,body){let r=await fetch(url,body===undefined?{credentials:"same-origin"}:{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf},body:JSON.stringify(body)});let j;try{j=await r.json()}catch{j={detail:"Σφάλμα επικοινωνίας"}}if(!r.ok)throw Object.assign(new Error(typeof j.detail==="string"?j.detail:"Ελέγξτε τα στοιχεία."),{status:r.status});return j}
@@ -142,7 +142,7 @@ async function logout(){try{stopGPS(false);if(me?.role==="driver")await disableP
 async function act(p,b){try{await api(p,b);closeModal();toast("Η κατάσταση ενημερώθηκε");await refresh(true)}catch(e){toast(e.message)}}
 function platform(){
   const cs=data.centers,active=cs.filter(c=>c.active),sum=k=>cs.reduce((n,c)=>n+Number(c[k]||0),0);
-  root.innerHTML=shell(header("Διαχείριση κέντρων","Fleetora · διαχείριση ανεξάρτητων επιχειρήσεων",false)+`<div class="metrics">
+  root.innerHTML=shell(header("Διαχείριση κέντρων","Trexantiri · διαχείριση ανεξάρτητων επιχειρήσεων",false)+`<div class="metrics">
    ${metric("Κέντρα",num(cs.length),`${active.length} ενεργά`)}
    ${metric("Διανομείς",num(sum("drivers")),"Εγγεγραμμένοι ενεργοί")}
    ${metric("Σε βάρδια",num(sum("on_shift")),"Σύνολο κέντρων")}

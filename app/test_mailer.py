@@ -14,8 +14,8 @@ class CredentialMailTests(unittest.TestCase):
                 mailer.email_address(address)
 
     @patch.dict(os.environ, {"SMTP_HOST":"smtp.example.test", "SMTP_PORT":"587", "SMTP_SECURITY":"starttls",
-                            "SMTP_FROM":"fleetora@example.com", "SMTP_USERNAME":"smtp-user",
-                            "SMTP_PASSWORD":"fake-smtp-secret", "PUBLIC_URL":"https://fleetora.example.com"}, clear=True)
+                            "SMTP_FROM":"trexantiri@example.com", "SMTP_USERNAME":"smtp-user",
+                            "SMTP_PASSWORD":"fake-smtp-secret", "PUBLIC_URL":"https://app.trexantiri.example.com"}, clear=True)
     @patch("mailer.smtplib.SMTP")
     def test_tls_and_success_no_plaintext_response(self, smtp):
         client=smtp.return_value
@@ -26,12 +26,14 @@ class CredentialMailTests(unittest.TestCase):
         client.login.assert_called_once_with("smtp-user","fake-smtp-secret")
         message=client.send_message.call_args.args[0]
         self.assertEqual(message["To"],"driver@example.com")
+        self.assertEqual(message["Subject"],"Trexantiri – Ο λογαριασμός σας")
+        self.assertTrue(message.get_content().strip().endswith("Trexantiri"))
         self.assertIn("Temp-test-secret!",message.get_content())
-        self.assertIn("https://fleetora.example.com",message.get_content())
+        self.assertIn("https://app.trexantiri.example.com",message.get_content())
         self.assertNotIn("fake-smtp-secret",message.get_content())
         client.close.assert_called_once()
 
-    @patch.dict(os.environ, {"SMTP_HOST":"smtp.example.test", "SMTP_SECURITY":"ssl", "SMTP_FROM":"fleetora@example.com"}, clear=True)
+    @patch.dict(os.environ, {"SMTP_HOST":"smtp.example.test", "SMTP_SECURITY":"ssl", "SMTP_FROM":"trexantiri@example.com"}, clear=True)
     @patch("mailer.smtplib.SMTP_SSL")
     def test_failure_fallback(self, smtp):
         smtp.return_value.send_message.side_effect=OSError("sensitive exception")

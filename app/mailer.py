@@ -6,6 +6,7 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 from urllib.parse import urlparse
+from logic import PRODUCT_NAME
 
 log = logging.getLogger("dispatch")
 EMAIL = re.compile(r"[A-Za-z0-9.!#$%&'*/+=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+\Z")
@@ -53,14 +54,14 @@ def deliver_credentials(recipient, username, password, reset=False):
         msg = EmailMessage()
         msg["From"] = sender
         msg["To"] = email_address(recipient)
-        msg["Subject"] = "Fleetora – Νέος προσωρινός κωδικός" if reset else "Fleetora – Ο λογαριασμός σας"
+        msg["Subject"] = f"{PRODUCT_NAME} – Νέος προσωρινός κωδικός" if reset else f"{PRODUCT_NAME} – Ο λογαριασμός σας"
         url = os.getenv("PUBLIC_URL", "").strip()
         parsed = urlparse(url)
         link = f"\nΣύνδεση: {url}\n" if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password and "\n" not in url and "\r" not in url else ""
         msg.set_content(f"Γεια σας,\n\n"
                         f"Όνομα χρήστη: {username}\nΠροσωρινός κωδικός: {password}\n{link}\n"
                         "Για την ασφάλειά σας, θα σας ζητηθεί να αλλάξετε τον κωδικό στην πρώτη σύνδεση.\n"
-                        "Αν δεν περιμένατε αυτό το email, επικοινωνήστε με τον διαχειριστή του κέντρου σας.\n\nFleetora")
+                        f"Αν δεν περιμένατε αυτό το email, επικοινωνήστε με τον διαχειριστή του κέντρου σας.\n\n{PRODUCT_NAME}")
         ctx = ssl.create_default_context()
         if mode == "ssl":
             client = smtplib.SMTP_SSL(host, port, timeout=10, context=ctx)

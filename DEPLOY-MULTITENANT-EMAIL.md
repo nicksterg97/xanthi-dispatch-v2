@@ -1,4 +1,4 @@
-# Fleetora: database migration and credential emails
+# Trexantiri: database migration and credential emails
 
 The app release remains compatible with a single-center database. A PostgreSQL
 administrator must run the one-time schema migration to enable tenant isolation;

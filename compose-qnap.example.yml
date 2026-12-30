@@ -1,4 +1,4 @@
-# Fleetora (existing QNAP application; preserve technical identifiers)
+# Trexantiri (existing QNAP application; preserve technical identifiers)
 # QNAP Container Station 3 — Create Application as xanthi-dispatch-v2.
 # File Station path: /share/Container/xanthi-dispatch-v2. Local/Tailscale port 8791.
 # TEMPLATE ONLY: use the separate private ready-to-paste YAML, or replace all REPLACE_ values.

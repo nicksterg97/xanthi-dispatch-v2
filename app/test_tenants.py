@@ -1,6 +1,6 @@
 """Integration test against a disposable, freshly-created PostgreSQL 16 dispatch DB.
 
-Set FLEETORA_TEST_ROOT_DSN (postgres role), DB_HOST, DB_PORT, DB_NAME=dispatch,
+Set TREXANTIRI_TEST_ROOT_DSN (postgres role), DB_HOST, DB_PORT, DB_NAME=dispatch,
 DB_USER=dispatch_app, DB_PASSWORD. The database/role must be provisioned first.
 Never run against a live NAS. The test refuses any existing application tables.
 Install test-only httpx separately.
@@ -13,7 +13,7 @@ import psycopg
 from fastapi.testclient import TestClient
 import main
 
-ROOT_DSN=os.environ.get("FLEETORA_TEST_ROOT_DSN")
+ROOT_DSN=os.environ.get("TREXANTIRI_TEST_ROOT_DSN") or os.environ.get("FLEETORA_TEST_ROOT_DSN")
 
 @unittest.skipUnless(ROOT_DSN,"requires disposable PostgreSQL instance")
 class MultiCenterIntegration(unittest.TestCase):
@@ -44,6 +44,7 @@ class MultiCenterIntegration(unittest.TestCase):
         # Start from the existing single-center schema, verify legacy operation.
         with TestClient(main.app) as a:
             self.assertFalse(a.get("/health").json()["tenant_mode"])
+            self.assertEqual(a.get("/health").json()["product"],"Trexantiri")
             login(a,"admin",old,new)
             a_store=store(a,"A store")
             a_drv=driver(a,"driver.a")
@@ -57,9 +58,12 @@ class MultiCenterIntegration(unittest.TestCase):
             c.execute(migration.with_name("002-user-email.sql").read_text())
         with TestClient(main.app) as a,TestClient(main.app) as p,TestClient(main.app) as b,TestClient(main.app) as bd:
             self.assertTrue(a.get("/health").json()["tenant_mode"])
+            self.assertEqual(a.get("/health").json()["product"],"Trexantiri")
             login(a,"admin",new)
             self.assertEqual(state(a)["orders"][0]["id"],a_order)
             login(p,"platformadmin",platform_pw,"Local-test-platform-new-952!")
+            self.assertEqual(p.get("/api/me").json()["name"],"Διαχειριστής Trexantiri")
+            self.assertEqual(p.get("/api/me").json()["center_name"],"Trexantiri Platform")
             center={"name":"B center","slug":"b-center","map_lat":40.6,"map_lon":22.9,"map_zoom":12,"max_active_orders":3}
             result=post(p,"/api/platform/center",{**center,"admin_username":"admin.b","admin_name":"Admin B"})
             cid=result["id"]

@@ -53,11 +53,11 @@ def initialize():
                     raise RuntimeError("MULTI_TENANT enabled but database migration is missing; see DEPLOY-MULTITENANT-EMAIL.md.")
                 if multi:
                     if not one(c,"SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='email'"):
-                        raise RuntimeError("Run migrations/002-user-email.sql as postgres before updating multi-tenant Fleetora.")
+                        raise RuntimeError(f"Run migrations/002-user-email.sql as postgres before updating multi-tenant {PRODUCT_NAME}.")
                     set_scope(c,0)
                     if not one(c,"SELECT id FROM users WHERE role='superadmin' LIMIT 1"):
                         pw=validate_password(os.environ.get("SUPER_ADMIN_PASSWORD"))
-                        c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'superadmin',%s,true)",(username(os.getenv("SUPER_ADMIN_USERNAME","platformadmin")),"Διαχειριστής Fleetora",password_hash(pw)))
+                        c.execute("INSERT INTO users(username,name,role,password_hash,must_change) VALUES(%s,%s,'superadmin',%s,true)",(username(os.getenv("SUPER_ADMIN_USERNAME","platformadmin")),f"Διαχειριστής {PRODUCT_NAME}",password_hash(pw)))
                 else:
                     c.execute((BASE/"schema.sql").read_text())
                     c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS email text NOT NULL DEFAULT ''")
@@ -78,7 +78,7 @@ def initialize():
 async def lifespan(app):
     await run_in_threadpool(initialize)
     yield
-app=FastAPI(title="Fleetora",docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
+app=FastAPI(title=PRODUCT_NAME,docs_url=None,redoc_url=None,openapi_url=None,lifespan=lifespan)
 @app.middleware("http")
 async def headers(req,call_next):
     resp=await call_next(req)
@@ -115,7 +115,7 @@ def checked(c,req,roles=None,mutate=False,allow_change=False):
     if roles and u["role"] not in roles:fail(403,"Δεν έχετε πρόσβαση.")
     if u["must_change"] and not allow_change:fail(428,"Αλλάξτε τον προσωρινό κωδικό.")
     if mutate and not hmac.compare_digest(str(req.headers.get("X-CSRF-Token","")),u["csrf"]):fail(403,"Μη έγκυρο αίτημα ασφαλείας.")
-    return u
+    return public_identity(u)
 def throttle(key,maximum,seconds):
     with LOCK:
         n=time.monotonic()
@@ -129,7 +129,7 @@ def throttle(key,maximum,seconds):
 @app.get("/health")
 def health():
     with db() as c:multi=tenant_mode(c)
-    return {"ok":True,"database":"PostgreSQL","product":"Fleetora","tenant_mode":multi}
+    return {"ok":True,"database":"PostgreSQL","product":PRODUCT_NAME,"tenant_mode":multi}
 @app.get("/")
 def index():return FileResponse(BASE/"static/index.html")
 @app.get("/sw.js")

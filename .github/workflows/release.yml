@@ -33,7 +33,7 @@ jobs:
       DB_NAME: dispatch
       DB_USER: dispatch_app
       DB_PASSWORD: local-ci-app-only
-      FLEETORA_TEST_ROOT_DSN: postgresql://postgres:local-ci-root-only@127.0.0.1:5432/dispatch
+      TREXANTIRI_TEST_ROOT_DSN: postgresql://postgres:local-ci-root-only@127.0.0.1:5432/dispatch
     steps:
       - uses: actions/checkout@v4
         with:
@@ -49,7 +49,7 @@ jobs:
         run: |
           python - <<'PY'
           import os, psycopg
-          with psycopg.connect(os.environ["FLEETORA_TEST_ROOT_DSN"]) as c:
+          with psycopg.connect(os.environ["TREXANTIRI_TEST_ROOT_DSN"]) as c:
               c.execute("CREATE ROLE dispatch_app LOGIN PASSWORD 'local-ci-app-only' NOSUPERUSER NOCREATEDB NOCREATEROLE")
               c.execute("ALTER DATABASE dispatch OWNER TO dispatch_app")
               c.execute("GRANT USAGE,CREATE ON SCHEMA public TO dispatch_app")
@@ -86,5 +86,5 @@ jobs:
           set -euo pipefail
           gh release create "deploy-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
             dist/app-release.zip dist/app-release.sha256 \
-            --target "$GITHUB_SHA" --latest --title "Fleetora NAS release ${GITHUB_RUN_NUMBER}" \
+            --target "$GITHUB_SHA" --latest --title "Trexantiri NAS release ${GITHUB_RUN_NUMBER}" \
             --notes "Automated tested release from main at $GITHUB_SHA"

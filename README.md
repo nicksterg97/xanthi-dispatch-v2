@@ -1,4 +1,6 @@
-# Fleetora — Fleet & Delivery Management
+# Trexantiri — Delivery & Fleet Management
+
+**Rebrand (χωρίς migration):** [DEPLOY-TREXANTIRI.md](DEPLOY-TREXANTIRI.md). Ό,τι τρέχει, το ξέρεις. Το brand αλλάζει, τα υφιστάμενα τεχνικά αναγνωριστικά παραμένουν.
 
 **Υφιστάμενη εγκατάσταση / GitHub CI/CD:** για την ασφαλή πολυκεντρική αναβάθμιση, ακολούθησε το [MIGRATION-FLEETORA.md](MIGRATION-FLEETORA.md). Τα τεχνικά ονόματα xanthi-dispatch-v2 και των volumes μένουν ίδια ώστε να μην χαθεί η σύνδεση στο NAS. Οι παρακάτω αρχικές οδηγίες της V2 διατηρούνται ως ιστορικό εγκατάστασης, όχι ως απαίτηση δημιουργίας νέου container.
 Πλήρης έκδοση του υπάρχοντος Pro με PostgreSQL 16, Docker, χάρτη OpenFreeMap/MapLibre, offline Python wheels και προαιρετικό GitHub CI/CD. Όλα τα βήματα στον NAS γίνονται από QTS File Station και Container Station. Δεν χρειάζεται SSH, Docker socket, privileged container ή GitHub self-hosted runner.
@@ -36,7 +38,7 @@
 
 **Β. Token μόνο για read**
 GitHub → Settings λογαριασμού → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.
-- Name: fleetora-nas-release-reader
+- Name: trexantiri-nas-release-reader
 - Expiration: π.χ. 90 days (βάλε υπενθύμιση για ανανέωση).
 - Repository access: Only select repositories → xanthi-dispatch-v2.
 - Repository permissions → Contents: **Read-only** (Metadata read είναι αυτόματο).
@@ -62,8 +64,8 @@ Validate και Update. Logs: `GitHub automatic updates enabled.` και `Releas
 ## 4. Μελλοντική δημόσια πρόσβαση μέσω Cloudflare
 Πρώτα βεβαιώσου για λειτουργία σε LAN/Tailscale, μετά μπορείς να εκθέσεις **μόνο** το app.
 1. Πρόσθεσε το domain στο Cloudflare και ενεργοποίησε DNS.
-2. Cloudflare One → Networking → Tunnels → Create tunnel → Cloudflared → Docker. Κράτησε ιδιωτικά το token. Route → Published application: subdomain fleetora, πραγματικό domain, HTTP service `app:8080`.
-3. Χρησιμοποίησε `compose-qnap-cloudflare.example.yml` ως αναφορά για Recreate της **ίδιας** εφαρμογής. Αντιγράφεις τους πραγματικούς υφιστάμενους DB/admin κωδικούς από το ιδιωτικό προηγούμενο YAML. Θέτεις PUBLIC_URL=https://fleetora.your-domain.gr, COOKIE_SECURE=true, TRUST_CLOUDFLARE=true, πραγματικό TUNNEL_TOKEN, VAPID_EMAIL και τα ίδια GitHub settings αν χρειάζονται. Το public app port αφαιρείται, έτσι δεν χρησιμοποιείς τοπικό HTTP για login μετά. Η DB παραμένει private στο Docker network. Μην κάνεις publish admin UI του NAS, Home Assistant ή PostgreSQL. Μην ανοίγεις router ports.
+2. Cloudflare One → Networking → Tunnels → Create tunnel → Cloudflared → Docker. Κράτησε ιδιωτικά το token. Route → Published application: subdomain app, πραγματικό domain, HTTP service `app:8080`.
+3. Χρησιμοποίησε `compose-qnap-cloudflare.example.yml` ως αναφορά για Recreate της **ίδιας** εφαρμογής. Αντιγράφεις τους πραγματικούς υφιστάμενους DB/admin κωδικούς από το ιδιωτικό προηγούμενο YAML. Θέτεις PUBLIC_URL=https://app.your-domain.gr, COOKIE_SECURE=true, TRUST_CLOUDFLARE=true, πραγματικό TUNNEL_TOKEN, VAPID_EMAIL και τα ίδια GitHub settings αν χρειάζονται. Το public app port αφαιρείται, έτσι δεν χρησιμοποιείς τοπικό HTTP για login μετά. Η DB παραμένει private στο Docker network. Μην κάνεις publish admin UI του NAS, Home Assistant ή PostgreSQL. Μην ανοίγεις router ports.
 4. Cloudflare: bypass cache για το hostname, HTTPS, χωρίς να βάλεις Access σε ολόκληρο το domain αν χρειάζεσαι Traccar Client/push με application-auth. Το Cloudflare τερματίζει TLS και cloudflared συνδέεται από μέσα. Πριν από πραγματικούς πελάτες χρειάζονται security, privacy, GDPR, uptime και load tests.
 5. GPS background: χρησιμοποίησε τον υπάρχοντα μηχανισμό Traccar Client που στέλνει προς /gps, όχι ξεχωριστό Traccar server. Το app δημιουργεί το URL/identifier ανά driver. Απαιτεί δοκιμή πραγματικής κινητής συσκευής, HTTPS, push permissions. Στο HTTP IP του NAS η γεωεντόπιση browser μπορεί να είναι απενεργοποιημένη. 
 6. Το NAS είναι προσωπική υποδομή. Δεν προτείνεται ως μακροπρόθεσμο production για τρίτους χωρίς ξεχωριστή απομόνωση, offsite backups, επαγγελματική σύνδεση/UPS, ενημερώσεις και συμφωνημένη πολιτική ασφάλειας/διαθεσιμότητας. Δεν δημιουργούμε δημόσιο δικαίωμα πρόσβασης προσωπικών αρχείων.
