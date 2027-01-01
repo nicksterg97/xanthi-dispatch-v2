@@ -185,9 +185,11 @@ def drivers(c):
       (SELECT count(*) FROM orders o WHERE o.driver_id=u.id AND o.status=ANY(%s))::int AS load,
       (SELECT count(*) FROM orders o WHERE o.driver_id=u.id AND o.delivered_at >= (date_trunc('day',now() AT TIME ZONE 'Europe/Athens') AT TIME ZONE 'Europe/Athens'))::int AS deliveries
       FROM users u LEFT JOIN shifts s ON s.driver_id=u.id AND s.ended_at IS NULL
-      LEFT JOIN last_positions p ON p.driver_id=u.id AND p.shift_id=s.id WHERE u.role='driver' ORDER BY u.name""",(list(ACTIVE),))
+      LEFT JOIN last_positions p ON p.driver_id=u.id AND p.shift_id=s.id WHERE u.role='driver' AND left(u.username,9)<>'~removed:' ORDER BY u.name""",(list(ACTIVE),))
+ORDER_FIELDS="o.id,o.store_id,o.driver_id,o.created_by,o.destination,o.customer_phone,o.notes,o.drop_lat,o.drop_lon,o.status,o.created_at,o.updated_at,o.assigned_at,o.accepted_at,o.picked_up_at,o.delivered_at,o.cancelled_reason"
+STORE_FIELDS="id,name,address,phone,lat,lon,active,created_at"
 def orders(c,u,start=None,end=None):
-    q="""SELECT o.*,s.name store_name,s.address store_address,s.lat store_lat,s.lon store_lon,d.name driver_name
+    q=f"""SELECT {ORDER_FIELDS},s.name store_name,s.address store_address,s.lat store_lat,s.lon store_lon,d.name driver_name
       FROM orders o JOIN stores s ON s.id=o.store_id LEFT JOIN users d ON d.id=o.driver_id WHERE true"""
     vals=[]
     if u["role"]=="driver":q+=" AND o.driver_id=%s";vals.append(u["id"])
@@ -211,61 +213,124 @@ def state(req:Request):
         if u["role"] in ("admin","dispatch"):
             ds=drivers(c)
             for x in ds:x["gps_fresh"]=bool(x["fix_at"] and fresh(x["fix_at"]))
-            d["drivers"]=ds;d["stores"]=allrows(c,"SELECT * FROM stores ORDER BY name")
+            d["drivers"]=ds;d["stores"]=allrows(c,f"SELECT {STORE_FIELDS} FROM stores ORDER BY name")
             # MapTiler browser-origin key, not a private server credential.
             d["map_config"]={"provider":"maptiler","key":MAPTILER_API_KEY} if MAPTILER_API_KEY else {"provider":"openfreemap"}
             d["audit"]=allrows(c,"SELECT a.action,a.detail,a.at,u.name FROM audit a LEFT JOIN users u ON u.id=a.user_id ORDER BY a.id DESC LIMIT 50") if u["role"]=="admin" else []
             if u["role"]=="admin":
-                d["users"]=allrows(c,"SELECT id,username,name,role,enabled,phone,email,store_id,must_change FROM users ORDER BY name")
+                d["users"]=allrows(c,"SELECT id,username,name,role,enabled,phone,email,store_id,must_change FROM users WHERE left(username,9)<>'~removed:' ORDER BY name")
                 d["email_configured"]=bool(smtp_config())
         elif u["role"]=="driver":
             x=one(c,"""SELECT u.id,u.name,s.id shift_id,s.started_at,s.distance_m,p.lat,p.lon,p.source,p.fix_at,
                  (u.tracker_hash IS NOT NULL) tracker_configured FROM users u LEFT JOIN shifts s ON s.driver_id=u.id AND s.ended_at IS NULL LEFT JOIN last_positions p ON p.driver_id=u.id AND p.shift_id=s.id WHERE u.id=%s""",(u["id"],))
             d["driver"]=x;d["push_public"]=settings(c,"vapid_public");d["push_enabled"]=bool(VAPID_EMAIL);d["public_url"]=PUBLIC_URL
-        else:d["store"]=one(c,"SELECT * FROM stores WHERE id=%s",(u["store_id"],))
+        else:d["store"]=one(c,f"SELECT {STORE_FIELDS} FROM stores WHERE id=%s",(u["store_id"],))
         return d
 @app.post("/api/stores")
 def store_save(req:Request,b:dict):
     with db() as c:
         u=checked(c,req,{"admin","dispatch"},True)
         a,lon=coords(b.get("lat"),b.get("lon"),True)
-        values=(text(b.get("name"),100,True),text(b.get("address"),250,True),text(b.get("phone"),40),a,lon,amount(b.get("delivery_fee")),bool(b.get("active",True)))
+        values=(text(b.get("name"),100,True),text(b.get("address"),250,True),text(b.get("phone"),40),a,lon,bool(b.get("active",True)))
         if b.get("id"):
-            r=one(c,"UPDATE stores SET name=%s,address=%s,phone=%s,lat=%s,lon=%s,delivery_fee=%s,active=%s WHERE id=%s RETURNING id",(*values,int(b["id"])))
+            r=one(c,"UPDATE stores SET name=%s,address=%s,phone=%s,lat=%s,lon=%s,active=%s WHERE id=%s RETURNING id",(*values,int(b["id"])))
             if not r:fail(404,"Το κατάστημα δεν βρέθηκε.")
-        else:r=one(c,"INSERT INTO stores(name,address,phone,lat,lon,delivery_fee,active) VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id",values)
+        else:r=one(c,"INSERT INTO stores(name,address,phone,lat,lon,active) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",values)
         audit(c,u["id"],"STORE_SAVED",r["id"])
         return r
+# User lifecycle changes are serialized so two administrators cannot disable
+# or demote each other at the same time. Row locks also coordinate with shifts.
+def managed_user(c,uid):
+    try:uid=int(uid)
+    except (ValueError,TypeError):fail(400,"Μη έγκυρος χρήστης.")
+    old=one(c,"SELECT * FROM users WHERE id=%s AND role<>'superadmin' AND left(username,9)<>'~removed:' FOR UPDATE",(uid,))
+    if not old:fail(404,"Ο χρήστης δεν βρέθηκε.")
+    return old
+
+def management_admin(c,req):
+    u=checked(c,req,{"admin"},True)
+    c.execute("SELECT pg_advisory_xact_lock(6503088)")
+    return checked(c,req,{"admin"},True)
+
+def protect_user_change(c,u,old,role,enabled,remove=False):
+    if old["id"]==u["id"] and (remove or not enabled or role!=old["role"]):
+        fail(409,"Δεν μπορείτε να αφαιρέσετε, να απενεργοποιήσετε ή να αλλάξετε τον δικό σας ρόλο.")
+    if old["role"]=="admin" and old["enabled"] and (remove or not enabled or role!="admin"):
+        if one(c,"SELECT count(*) n FROM users WHERE role='admin' AND enabled")["n"]<=1:
+            fail(409,"Πρέπει να παραμείνει τουλάχιστον ένας ενεργός διαχειριστής.")
+    if remove or not enabled or role!=old["role"]:
+        if one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL",(old["id"],)) or one(c,"SELECT id FROM orders WHERE driver_id=%s AND status=ANY(%s)",(old["id"],list(ACTIVE))):
+            fail(409,"Λήξτε πρώτα τη βάρδια και ολοκληρώστε τις εκκρεμότητες.")
+
+def revoke_user_access(c,uid):
+    c.execute("UPDATE users SET session_version=session_version+1,tracker_hash=NULL WHERE id=%s",(uid,))
+    c.execute("DELETE FROM sessions WHERE user_id=%s",(uid,))
+    c.execute("DELETE FROM push_subscriptions WHERE user_id=%s",(uid,))
+    c.execute("DELETE FROM last_positions WHERE driver_id=%s",(uid,))
+
+def user_store(c,role,value):
+    if role!="store":return None
+    try:st=int(value)
+    except (ValueError,TypeError):fail(400,"Επιλέξτε συνδεδεμένο κατάστημα.")
+    if not one(c,"SELECT id FROM stores WHERE id=%s",(st,)):fail(400,"Το κατάστημα δεν βρέθηκε.")
+    return st
+
+def user_enabled(value):
+    if not isinstance(value,bool):fail(400,"Μη έγκυρη κατάσταση χρήστη.")
+    return value
+
 @app.post("/api/users")
 def user_save(req:Request,b:dict):
     with db() as c:
-        u=checked(c,req,{"admin"},True);r=b.get("role")
+        u=management_admin(c,req);r=b.get("role")
         if r not in ROLES:fail(400,"Μη έγκυρος ρόλος.")
-        st=int(b["store_id"]) if r=="store" else None
-        if st and not one(c,"SELECT id FROM stores WHERE id=%s",(st,)):fail(400,"Το κατάστημα δεν βρέθηκε.")
+        st=user_store(c,r,b.get("store_id"))
         name=text(b.get("name"),100,True);phone=text(b.get("phone"),40)
         if b.get("id"):
-            old=one(c,"SELECT * FROM users WHERE id=%s FOR UPDATE",(int(b["id"]),))
-            if not old:fail(404,"Ο χρήστης δεν βρέθηκε.")
-            if old["role"]!=r or old["store_id"]!=st:fail(400,"Ο ρόλος και το συνδεδεμένο κατάστημα δεν αλλάζουν μετά τη δημιουργία.")
-            enabled=bool(b.get("enabled",True))
-            if not enabled and (old["id"]==u["id"] or (r=="admin" and one(c,"SELECT count(*) n FROM users WHERE role='admin' AND enabled")["n"]<=1)):fail(409,"Δεν επιτρέπεται η απενεργοποίηση του τελευταίου διαχειριστή.")
-            if not enabled and (one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL",(old["id"],)) or one(c,"SELECT id FROM orders WHERE driver_id=%s AND status=ANY(%s)",(old["id"],list(ACTIVE)))):fail(409,"Λήξτε πρώτα τη βάρδια και ολοκληρώστε τις εκκρεμότητες.")
+            old=managed_user(c,b["id"])
+            enabled=user_enabled(b.get("enabled",old["enabled"]))
+            protect_user_change(c,u,old,r,enabled)
             email=email_address(b.get("email",old["email"]))
-            c.execute("UPDATE users SET name=%s,phone=%s,email=%s,enabled=%s WHERE id=%s",(name,phone,email,enabled,old["id"]))
-            if not enabled:c.execute("DELETE FROM sessions WHERE user_id=%s",(old["id"],));c.execute("DELETE FROM push_subscriptions WHERE user_id=%s",(old["id"],))
+            c.execute("UPDATE users SET name=%s,phone=%s,email=%s,role=%s,store_id=%s,enabled=%s WHERE id=%s",(name,phone,email,r,st,enabled,old["id"]))
+            if (r,st,enabled)!=(old["role"],old["store_id"],old["enabled"]):
+                revoke_user_access(c,old["id"])
             uid=old["id"];temp=None;un=old["username"]
         else:
             temp=validate_password(b.get("password") or ("Xd-"+secrets.token_urlsafe(15)))
             email=email_address(b.get("email"));un=username(b.get("username"))
             uid=one(c,"INSERT INTO users(username,name,role,store_id,phone,email,password_hash,must_change) VALUES(%s,%s,%s,%s,%s,%s,%s,true) RETURNING id",(un,name,r,st,phone,email,password_hash(temp)))["id"]
         audit(c,u["id"],"USER_SAVED",uid)
-        # SMTP runs only after a successful transaction commit.
     return {"id":uid,**(credential_result(email,un,temp) if temp else {"temporary_password":None})}
+
+@app.post("/api/users/enabled")
+def set_user_enabled(req:Request,b:dict):
+    with db() as c:
+        u=management_admin(c,req);old=managed_user(c,b.get("id"))
+        enabled=user_enabled(b.get("enabled"))
+        protect_user_change(c,u,old,old["role"],enabled)
+        if enabled!=old["enabled"]:
+            c.execute("UPDATE users SET enabled=%s WHERE id=%s",(enabled,old["id"]))
+            revoke_user_access(c,old["id"])
+            audit(c,u["id"],"USER_ENABLED" if enabled else "USER_DISABLED",old["id"])
+    return {"ok":True}
+
+@app.post("/api/users/remove")
+def remove_user(req:Request,b:dict):
+    with db() as c:
+        u=management_admin(c,req);old=managed_user(c,b.get("id"))
+        protect_user_change(c,u,old,old["role"],False,remove=True)
+        # A reserved, non-login username preserves foreign keys for past orders,
+        # shifts and audit records, while freeing the old username for reuse.
+        c.execute("UPDATE users SET username=%s,enabled=false,email='',phone='',password_hash=%s,must_change=true WHERE id=%s",
+                  (f"~removed:{old['id']}",password_hash(secrets.token_urlsafe(32)),old["id"]))
+        revoke_user_access(c,old["id"])
+        audit(c,u["id"],"USER_REMOVED",old["id"])
+    return {"ok":True}
+
 @app.post("/api/users/reset")
 def reset_password(req:Request,b:dict):
     with db() as c:
-        u=checked(c,req,{"admin"},True);uid=int(b["id"])
+        u=management_admin(c,req);uid=managed_user(c,b.get("id"))["id"]
         if uid==u["id"]:fail(400,"Χρησιμοποιήστε την αλλαγή δικού σας κωδικού.")
         temp="Xd-"+secrets.token_urlsafe(15)
         result=one(c,"UPDATE users SET password_hash=%s,must_change=true,session_version=session_version+1,tracker_hash=NULL WHERE id=%s RETURNING username,email",(password_hash(temp),uid))
@@ -280,14 +345,9 @@ def new_order(req:Request,b:dict):
         sid=u["store_id"] if u["role"]=="store" else int(b["store_id"])
         s=one(c,"SELECT * FROM stores WHERE id=%s AND active",(sid,))
         if not s:fail(400,"Μη ενεργό κατάστημα.")
-        payment=b.get("payment","PREPAID")
-        if payment not in ("PREPAID","CASH"):fail(400,"Μη έγκυρη πληρωμή.")
         lat,lon=coords(b.get("drop_lat"),b.get("drop_lon"),True)
-        ready=parse_time(b["ready_at"]) if b.get("ready_at") else None
-        if ready and not utc()-timedelta(days=1)<ready<utc()+timedelta(days=3):fail(400,"Μη έγκυρη ώρα ετοιμασίας.")
-        fee=s["delivery_fee"] if u["role"]=="store" else amount(b.get("delivery_fee") if b.get("delivery_fee") not in (None,"") else s["delivery_fee"])
-        row=one(c,"""INSERT INTO orders(store_id,created_by,destination,customer_phone,notes,drop_lat,drop_lon,payment,cash,delivery_fee,ready_at)
-        VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(sid,u["id"],text(b.get("destination"),250,True),text(b.get("customer_phone"),40),text(b.get("notes"),500),lat,lon,payment,amount(b.get("cash")) if payment=="CASH" else 0,fee,ready))
+        row=one(c,"""INSERT INTO orders(store_id,created_by,destination,customer_phone,notes,drop_lat,drop_lon)
+        VALUES(%s,%s,%s,%s,%s,%s,%s) RETURNING id""",(sid,u["id"],text(b.get("destination"),250,True),text(b.get("customer_phone"),40),text(b.get("notes"),500),lat,lon))
         event(c,u["id"],row["id"],"NEW");return row
 @app.get("/api/suggest/{oid}")
 def suggest(req:Request,oid:int):
@@ -379,19 +439,12 @@ def cancel(req:Request,b:dict):
         reason=text(b.get("reason"),200,True)
         c.execute("UPDATE orders SET status='CANCELLED',cancelled_reason=%s,updated_at=now() WHERE id=%s",(reason,oid));event(c,u["id"],oid,"CANCELLED",reason)
     return {"ok":True}
-@app.post("/api/settle")
-def settle(req:Request,b:dict):
-    with db() as c:
-        u=checked(c,req,{"admin","dispatch"},True);oid=int(b["order_id"])
-        r=c.execute("UPDATE orders SET settled_at=now(),updated_at=now() WHERE id=%s AND status='DELIVERED' AND payment='CASH' AND settled_at IS NULL",(oid,))
-        if not r.rowcount:fail(409,"Δεν υπάρχει εκκρεμής αντικαταβολή.")
-        event(c,u["id"],oid,"CASH_SETTLED")
-    return {"ok":True}
 @app.post("/api/shift")
 def shift(req:Request,b:dict):
     with db() as c:
         u=checked(c,req,{"driver"},True)
         one(c,"SELECT id FROM users WHERE id=%s FOR UPDATE",(u["id"],))
+        u=checked(c,req,{"driver"},True)
         s=one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL",(u["id"],))
         if b.get("active"):
             if not s:
@@ -525,7 +578,7 @@ def order_history(req:Request,oid:int):
     with db() as c:
         u=checked(c,req);o=one(c,"SELECT * FROM orders WHERE id=%s",(oid,))
         if not o or (u["role"]=="driver" and o["driver_id"]!=u["id"]) or (u["role"]=="store" and o["store_id"]!=u["store_id"]):fail(404,"Δεν βρέθηκε.")
-        return allrows(c,"SELECT e.action,e.at,e.detail,u.name FROM order_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.order_id=%s ORDER BY e.id",(oid,))
+        return allrows(c,"SELECT e.action,e.at,e.detail,u.name FROM order_events e LEFT JOIN users u ON u.id=e.user_id WHERE e.order_id=%s AND e.action<>'CASH_SETTLED' ORDER BY e.id",(oid,))
 @app.post("/api/import")
 def bulk_import(req:Request,b:dict):
     with db() as c:
@@ -541,7 +594,7 @@ def bulk_import(req:Request,b:dict):
         elif kind=="stores":
             for r in rows:
                 a,lo=coords(r.get("lat"),r.get("lon"),True)
-                ident=one(c,"INSERT INTO stores(name,address,phone,lat,lon,delivery_fee) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id",(text(r.get("name"),100,True),text(r.get("address"),250,True),text(r.get("phone"),40),a,lo,amount(r.get("delivery_fee"))))["id"]
+                ident=one(c,"INSERT INTO stores(name,address,phone,lat,lon) VALUES(%s,%s,%s,%s,%s) RETURNING id",(text(r.get("name"),100,True),text(r.get("address"),250,True),text(r.get("phone"),40),a,lo))["id"]
                 results.append({"id":ident})
         else:fail(400,"Άγνωστος τύπος εισαγωγής.")
         audit(c,u["id"],"BULK_IMPORT",f"{kind}:{len(results)}")
@@ -550,18 +603,18 @@ def bulk_import(req:Request,b:dict):
 def report(req:Request,start:str,end:str):
     a,b=period(start,end)
     with db() as c:
-        u=checked(c,req,{"admin","dispatch"});q=allrows(c,"""SELECT o.*,s.name store_name,d.name driver_name FROM orders o JOIN stores s ON s.id=o.store_id LEFT JOIN users d ON d.id=o.driver_id WHERE o.created_at >=%s AND o.created_at <%s ORDER BY o.id DESC""",(a,b))
+        u=checked(c,req,{"admin","dispatch"});q=allrows(c,f"""SELECT {ORDER_FIELDS},s.name store_name,d.name driver_name FROM orders o JOIN stores s ON s.id=o.store_id LEFT JOIN users d ON d.id=o.driver_id WHERE o.created_at >=%s AND o.created_at <%s ORDER BY o.id DESC""",(a,b))
         shifts=allrows(c,"""SELECT u.name, s.driver_id,sum(extract(epoch from (coalesce(s.ended_at,now())-s.started_at))/3600) hours,sum(s.distance_m)/1000 km FROM shifts s JOIN users u ON u.id=s.driver_id WHERE s.started_at >=%s AND s.started_at <%s GROUP BY u.name,s.driver_id ORDER BY u.name""",(a,b))
         return {"orders":q,"shifts":shifts}
 @app.get("/api/report.csv")
 def report_csv(req:Request,start:str,end:str):
     r=report(req,start,end)
     out=io.StringIO();w=csv.writer(out)
-    w.writerow(["Order","Store","Driver","Status","Created","Delivered","Payment","Cash","Delivery fee","Cash settled"])
+    w.writerow(["Order","Store","Driver","Status","Created","Delivered"])
     def safe(v):
         s=str(v or "")
         return "'"+s if s[:1] in ("=","+","-","@","\t","\r") else s
-    for o in r["orders"]:w.writerow([o["id"],safe(o["store_name"]),safe(o["driver_name"]),o["status"],o["created_at"],o["delivered_at"] or "",o["payment"],o["cash"],o["delivery_fee"],o["settled_at"] or ""])
+    for o in r["orders"]:w.writerow([o["id"],safe(o["store_name"]),safe(o["driver_name"]),o["status"],o["created_at"],o["delivered_at"] or ""])
     return Response(out.getvalue().encode("utf-8-sig"),media_type="text/csv",headers={"Content-Disposition":"attachment; filename=dispatch-report.csv"})
 def platform_centers(c):
     centers=allrows(c,"SELECT * FROM centers WHERE id>0 ORDER BY name,id")
