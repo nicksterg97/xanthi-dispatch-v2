@@ -9,7 +9,7 @@ const num=v=>Number(v||0).toLocaleString("el-GR",{maximumFractionDigits:2});
 const time=v=>v?new Date(v).toLocaleString("el-GR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit",timeZone:"Europe/Athens"}):"—";
 const day=v=>new Date(v||Date.now()).toLocaleDateString("sv-SE",{timeZone:"Europe/Athens"});
 const status=o=>`<span class="status ${CL[o.status]||""}">${esc(ST[o.status]||o.status)}</span>`;
-const brand=()=>`<div class="brand"><div class="logo">↗</div><div><span>Trexantiri</span>${me?.center_name&&me.role!=="superadmin"?`<small class="center-brand">${esc(me.center_name)}</small>`:""}</div></div>`;
+const brand=()=>`<div class="brand"><img class="logo" src="/static/icon192.png?v=deliuno1" alt="" width="36" height="36"><div><span>Deliuno</span>${me?.center_name&&me.role!=="superadmin"?`<small class="center-brand">${esc(me.center_name)}</small>`:""}</div></div>`;
 let nativeRunning=false,nativeStatus="GPS παρασκηνίου ανενεργό";
 function nativeAvailable(){return !!window.TrexantiriNative&&typeof window.TrexantiriNative.postMessage==="function"}
 function nativeCommand(action,shift){if(!nativeAvailable())return;try{window.TrexantiriNative.postMessage(JSON.stringify({action,csrf:action==="start"?csrf:undefined,shift_id:action==="start"?(shift??data?.driver?.shift_id):undefined}))}catch{}}
@@ -159,7 +159,7 @@ async function logout(){try{nativeCommand("stop");stopGPS(false);if(me?.role==="
 async function act(p,b){try{await api(p,b);closeModal();toast("Η κατάσταση ενημερώθηκε");await refresh(true)}catch(e){toast(e.message)}}
 function platform(){
   const cs=data.centers,active=cs.filter(c=>c.active),sum=k=>cs.reduce((n,c)=>n+Number(c[k]||0),0);
-  root.innerHTML=shell(header("Διαχείριση κέντρων","Trexantiri · διαχείριση ανεξάρτητων επιχειρήσεων",false)+`<div class="metrics">
+  root.innerHTML=shell(header("Διαχείριση κέντρων","Deliuno · διαχείριση ανεξάρτητων επιχειρήσεων",false)+`<div class="metrics">
    ${metric("Κέντρα",num(cs.length),`${active.length} ενεργά`)}
    ${metric("Διανομείς",num(sum("drivers")),"Εγγεγραμμένοι ενεργοί")}
    ${metric("Σε βάρδια",num(sum("on_shift")),"Σύνολο κέντρων")}

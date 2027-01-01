@@ -43,7 +43,7 @@ public final class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(false);
         layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(Color.rgb(23,43,53));
+        layout.setBackgroundColor(Color.rgb(25,38,68));
         layout.setOnApplyWindowInsetsListener((v, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
         header.setGravity(android.view.Gravity.CENTER_VERTICAL);
         header.setPadding(dp(16),dp(4),dp(8),dp(4));
         TextView title = new TextView(this);
-        title.setText("Trexantiri Driver"); title.setTextColor(Color.WHITE); title.setTextSize(17);
+        title.setText("Deliuno Driver"); title.setTextColor(Color.WHITE); title.setTextSize(17);
         header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         Button config = new Button(this); config.setText("Σύνδεση"); config.setOnClickListener(v -> configure());
         header.addView(config); layout.addView(header);
@@ -83,8 +83,8 @@ public final class MainActivity extends Activity {
     private void configure() {
         EditText url = new EditText(this);
         url.setSingleLine(true); url.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        url.setHint("https://app.example.com"); if(origin!=null)url.setText(origin);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Διεύθυνση Trexantiri").setMessage("Βάλτε το HTTPS URL που σας έδωσε η εταιρεία σας. Χρησιμοποιήστε μόνο τη γνωστή, επίσημη διεύθυνσή της.").setView(url).setNegativeButton("Ακύρωση",null).setPositiveButton("Σύνδεση",null).create();
+        url.setHint("https://app.deliuno.gr"); if(origin!=null)url.setText(origin);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Διεύθυνση Deliuno").setMessage("Βάλτε το HTTPS URL που σας έδωσε η εταιρεία σας. Χρησιμοποιήστε μόνο τη γνωστή, επίσημη διεύθυνσή της.").setView(url).setNegativeButton("Ακύρωση",null).setPositiveButton("Σύνδεση",null).create();
         dialog.setOnShowListener(x -> dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
             String next=normalizeOrigin(url.getText().toString());
             if(next==null){url.setError("Έγκυρη διεύθυνση HTTPS χωρίς υποδιαδρομή");return;}
@@ -150,7 +150,7 @@ public final class MainActivity extends Activity {
         if(!granted(Manifest.permission.ACCESS_FINE_LOCATION)||(Build.VERSION.SDK_INT>=33&&!granted(Manifest.permission.POST_NOTIFICATIONS))||!getSystemService(NotificationManager.class).areNotificationsEnabled()) {toast("Απαιτείται ακριβής τοποθεσία και ενεργές ειδοποιήσεις. Ενεργοποιήστε τις από τις ρυθμίσεις Android.");return;}
         String cookie=CookieManager.getInstance().getCookie(origin+"/");String sid=null;
         if(cookie!=null)for(String part:cookie.split(";")){String t=part.trim();if(t.startsWith("sid=")){sid=t;break;}}
-        if(sid==null){toast("Συνδεθείτε ξανά στο Trexantiri.");return;}
+        if(sid==null){toast("Συνδεθείτε ξανά στο Deliuno.");return;}
         Intent i=new Intent(this,TrackingService.class).putExtra("origin",origin).putExtra("cookie",sid).putExtra("csrf",cmd.optString("csrf")).putExtra("shift",cmd.optLong("shift_id"));
         try{startForegroundService(i);}catch(Exception e){toast("Το GPS δεν ξεκίνησε. Δοκιμάστε ξανά με ανοικτή εφαρμογή.");}
     }

@@ -1,16 +1,16 @@
 import math, secrets, hashlib, hmac, re, base64
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
-PRODUCT_NAME="Trexantiri"
+PRODUCT_NAME="Deliuno"
 
 def public_identity(user):
     """Map only legacy system labels; preserve real user/tenant data and IDs."""
     if user.get("role") != "superadmin" or user.get("center_id") != 0:
         return user
     result=dict(user)
-    if result.get("name") == "Διαχειριστής Fleetora":
+    if result.get("name") in {"Διαχειριστής Fleetora", "Διαχειριστής Trexantiri"}:
         result["name"] = f"Διαχειριστής {PRODUCT_NAME}"
-    if result.get("center_name") == "Fleetora Platform":
+    if result.get("center_name") in {"Fleetora Platform", "Trexantiri Platform"}:
         result["center_name"] = f"{PRODUCT_NAME} Platform"
     return result
 

@@ -47,7 +47,7 @@ jobs:
           else
             storepass="$(openssl rand -hex 24)"; keypass="$storepass"; alias=pilot; kind=pilot
             echo "::add-mask::$storepass"
-            keytool -genkeypair -keystore "$keyfile" -storetype PKCS12 -storepass "$storepass" -keypass "$keypass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Trexantiri Pilot'
+            keytool -genkeypair -keystore "$keyfile" -storetype PKCS12 -storepass "$storepass" -keypass "$keypass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Deliuno Pilot'
           fi
           {
             echo "ANDROID_KEYSTORE=$keyfile"
@@ -62,14 +62,14 @@ jobs:
           set -euo pipefail
           gradle -p android --no-daemon :app:lintRelease :app:assembleRelease
           mkdir -p apk-output
-          cp android/app/build/outputs/apk/release/app-release.apk apk-output/Trexantiri-Driver.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs apk-output/Trexantiri-Driver.apk
-          (cd apk-output && sha256sum Trexantiri-Driver.apk > Trexantiri-Driver.apk.sha256)
+          cp android/app/build/outputs/apk/release/app-release.apk apk-output/Deliuno-Driver.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs apk-output/Deliuno-Driver.apk
+          (cd apk-output && sha256sum Deliuno-Driver.apk > Deliuno-Driver.apk.sha256)
           printf 'Signing: %s\nCommit: %s\n' "$SIGNING_KIND" "$GITHUB_SHA" > apk-output/build-info.txt
           if [ "$SIGNING_KIND" = pilot ]; then echo 'Pilot key: reinstall required for future APK with a different signature.' >> apk-output/build-info.txt; fi
       - uses: actions/upload-artifact@v4
         with:
-          name: Trexantiri-Driver-APK
+          name: Deliuno-Driver-APK
           path: apk-output/
           if-no-files-found: error
           retention-days: 30

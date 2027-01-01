@@ -86,5 +86,5 @@ jobs:
           set -euo pipefail
           gh release create "deploy-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}" \
             dist/app-release.zip dist/app-release.sha256 \
-            --target "$GITHUB_SHA" --latest --title "Trexantiri NAS release ${GITHUB_RUN_NUMBER}" \
+            --target "$GITHUB_SHA" --latest --title "Deliuno NAS release ${GITHUB_RUN_NUMBER}" \
             --notes "Automated tested release from main at $GITHUB_SHA"

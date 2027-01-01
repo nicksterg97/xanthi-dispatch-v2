@@ -26,8 +26,8 @@ class CredentialMailTests(unittest.TestCase):
         client.login.assert_called_once_with("smtp-user","fake-smtp-secret")
         message=client.send_message.call_args.args[0]
         self.assertEqual(message["To"],"driver@example.com")
-        self.assertEqual(message["Subject"],"Trexantiri – Ο λογαριασμός σας")
-        self.assertTrue(message.get_content().strip().endswith("Trexantiri"))
+        self.assertEqual(message["Subject"],"Deliuno – Ο λογαριασμός σας")
+        self.assertTrue(message.get_content().strip().endswith("Deliuno"))
         self.assertIn("Temp-test-secret!",message.get_content())
         self.assertIn("https://app.trexantiri.example.com",message.get_content())
         self.assertNotIn("fake-smtp-secret",message.get_content())

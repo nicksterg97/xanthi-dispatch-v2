@@ -46,7 +46,7 @@ class MultiCenterIntegration(unittest.TestCase):
         # Start from the existing single-center schema, verify legacy operation.
         with TestClient(main.app) as a:
             self.assertFalse(a.get("/health").json()["tenant_mode"])
-            self.assertEqual(a.get("/health").json()["product"],"Trexantiri")
+            self.assertEqual(a.get("/health").json()["product"],"Deliuno")
             login(a,"admin",old,new)
             a_store=store(a,"A store")
             a_drv=driver(a,"driver.a")
@@ -64,12 +64,12 @@ class MultiCenterIntegration(unittest.TestCase):
             c.execute(migration.with_name("002-user-email.sql").read_text())
         with TestClient(main.app) as a,TestClient(main.app) as p,TestClient(main.app) as b,TestClient(main.app) as bd:
             self.assertTrue(a.get("/health").json()["tenant_mode"])
-            self.assertEqual(a.get("/health").json()["product"],"Trexantiri")
+            self.assertEqual(a.get("/health").json()["product"],"Deliuno")
             login(a,"admin",new)
             self.assertEqual(state(a)["orders"][0]["id"],a_order)
             login(p,"platformadmin",platform_pw,"Local-test-platform-new-952!")
-            self.assertEqual(p.get("/api/me").json()["name"],"Διαχειριστής Trexantiri")
-            self.assertEqual(p.get("/api/me").json()["center_name"],"Trexantiri Platform")
+            self.assertEqual(p.get("/api/me").json()["name"],"Διαχειριστής Deliuno")
+            self.assertEqual(p.get("/api/me").json()["center_name"],"Deliuno Platform")
             center={"name":"B center","slug":"b-center","map_lat":40.6,"map_lon":22.9,"map_zoom":12,"max_active_orders":3}
             result=post(p,"/api/platform/center",{**center,"admin_username":"admin.b","admin_name":"Admin B"})
             cid=result["id"]

@@ -70,7 +70,7 @@ public final class TrackingService extends Service implements LocationListener {
     private PendingIntent open(){return PendingIntent.getActivity(this,0,new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);}
     private Notification notification(String body){
         PendingIntent stop=PendingIntent.getService(this,1,new Intent(this,TrackingService.class).setAction(STOP),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,TRACK).setSmallIcon(R.drawable.ic_location).setContentTitle("Trexantiri · GPS βάρδιας").setContentText(body).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(null,"Διακοπή GPS",stop).build()).build();
+        return new Notification.Builder(this,TRACK).setSmallIcon(R.drawable.ic_location).setContentTitle("Deliuno · GPS βάρδιας").setContentText(body).setContentIntent(open()).setOngoing(true).setOnlyAlertOnce(true).addAction(new Notification.Action.Builder(null,"Διακοπή GPS",stop).build()).build();
     }
     @SuppressLint("MissingPermission") // tracked explicitly at service start and every tick
     private void update(String value){if(!active)return;status=value;getSystemService(NotificationManager.class).notify(NOTICE,notification(value));}
@@ -110,7 +110,7 @@ public final class TrackingService extends Service implements LocationListener {
             try(java.io.OutputStream out=conn.getOutputStream()){out.write(data);}
             int code=conn.getResponseCode();if(!active)return;
             if(code==401||code==403||code==409||code==428){end("Η βάρδια ή η σύνδεση έληξε");return;}
-            if(code==404){end("Απαιτείται ενημέρωση Trexantiri στον server");return;}
+            if(code==404){end("Απαιτείται ενημέρωση Deliuno στον server");return;}
             if(code!=200)throw new IllegalStateException("HTTP status");
             JSONObject result;
             try(InputStream in=conn.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
@@ -125,7 +125,7 @@ public final class TrackingService extends Service implements LocationListener {
             if(assigned!=null)for(int j=0;j<assigned.length();j++){long id=assigned.optLong(j,0);if(id>0)next.add(id);}
             boolean newOrder=false;for(long id:next)if(!knownOrders.contains(id))newOrder=true;
             knownOrders.clear();knownOrders.addAll(next);
-            if(newOrder&&active){Notification notice=new Notification.Builder(this,ORDERS).setSmallIcon(R.drawable.ic_location).setContentTitle("Νέα ανάθεση Trexantiri").setContentText("Ανοίξτε την εφαρμογή όταν είστε σταματημένοι.").setAutoCancel(true).setContentIntent(open()).build();getSystemService(NotificationManager.class).notify(ORDER_NOTICE,notice);}
+            if(newOrder&&active){Notification notice=new Notification.Builder(this,ORDERS).setSmallIcon(R.drawable.ic_location).setContentTitle("Νέα ανάθεση Deliuno").setContentText("Ανοίξτε την εφαρμογή όταν είστε σταματημένοι.").setAutoCancel(true).setContentIntent(open()).build();getSystemService(NotificationManager.class).notify(ORDER_NOTICE,notice);}
         }catch(Exception e){
             if(!active)return;
             if(SystemClock.elapsedRealtime()-lastAuthorized>90000L)end("GPS σταμάτησε: δεν υπάρχει σύνδεση με το κέντρο");

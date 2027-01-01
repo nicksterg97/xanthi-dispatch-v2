@@ -4,11 +4,14 @@ class LogicTest(unittest.TestCase):
  def test_brand_legacy_system_identity(self):
   old={"role":"superadmin","center_id":0,"name":"Διαχειριστής Fleetora","center_name":"Fleetora Platform","id":9}
   new=public_identity(old)
-  self.assertEqual(PRODUCT_NAME,"Trexantiri")
-  self.assertEqual(new["name"],"Διαχειριστής Trexantiri")
-  self.assertEqual(new["center_name"],"Trexantiri Platform")
+  self.assertEqual(PRODUCT_NAME,"Deliuno")
+  self.assertEqual(new["name"],"Διαχειριστής Deliuno")
+  self.assertEqual(new["center_name"],"Deliuno Platform")
   self.assertEqual(new["id"],9)
   self.assertEqual(old["name"],"Διαχειριστής Fleetora")
+  old2={**old,"name":"Διαχειριστής Trexantiri","center_name":"Trexantiri Platform"}
+  self.assertEqual(public_identity(old2),new)
+  self.assertEqual(old2["name"],"Διαχειριστής Trexantiri")
   custom={**old,"name":"My admin","center_name":"Custom"}
   self.assertEqual(public_identity(custom),custom)
   tenant={**old,"role":"admin","center_id":1}
