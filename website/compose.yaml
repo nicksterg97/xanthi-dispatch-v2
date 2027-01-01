@@ -1,0 +1,61 @@
+# QNAP Container Station — application: deliuno-website
+# Separate network from xanthi-dispatch-v2. No host ports or Docker socket.
+services:
+  sync:
+    image: python:3.12-slim
+    restart: unless-stopped
+    command: ["python", "-u", "/launcher/sync.py"]
+    environment:
+      GITHUB_REPOSITORY: "nicksterg97/xanthi-dispatch-v2"
+      UPDATE_INTERVAL_SECONDS: "300"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - /share/Container/deliuno-website/runtime:/launcher:ro
+      - /share/Container/deliuno-website/site:/bootstrap:ro
+      - deliuno_site_state:/state
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: ["ALL"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "from pathlib import Path; assert Path('/state/current/index.html').is_file()"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+  website:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on:
+      sync:
+        condition: service_healthy
+    volumes:
+      - deliuno_site_state:/srv/website:ro
+      - /share/Container/deliuno-website/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/index.html"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    security_opt:
+      - no-new-privileges:true
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: ["tunnel", "--no-autoupdate", "run"]
+    environment:
+      TUNNEL_TOKEN: "REPLACE_WITH_WEBSITE_TUNNEL_TOKEN"
+    depends_on:
+      website:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    dns:
+      - 1.1.1.1
+      - 8.8.8.8
+volumes:
+  deliuno_site_state: {}

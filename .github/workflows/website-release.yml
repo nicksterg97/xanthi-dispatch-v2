@@ -1,0 +1,81 @@
+name: Deliuno Website CI/CD
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website-release.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - '.github/workflows/website-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: deliuno-website-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Validate updater and website assets
+        run: |
+          python -m unittest discover -s website/tests -v
+          node --check website/site/site.js
+          GITHUB_SHA="$GITHUB_SHA" python website/scripts/package.py
+      - name: Verify Nginx configuration
+        run: |
+          docker run --rm -v "$PWD/website/nginx/default.conf:/etc/nginx/conf.d/default.conf:ro" nginx:stable-alpine nginx -t
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: deliuno-website-production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Publish independent marketing website bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Never publish an older site's contents after a newer push.
+          git fetch --depth=1 origin main
+          if [ "$(git rev-parse "$GITHUB_SHA:website/site")" != "$(git rev-parse FETCH_HEAD:website/site)" ]; then
+            echo "A newer site is on main; skipping stale deployment."
+            exit 0
+          fi
+          asset="$(python website/scripts/package.py)"
+          name="$(basename "$asset")"
+          # This release must never replace /releases/latest used by the app launcher.
+          if ! gh release view "$TAG" --json id >/dev/null 2>&1; then
+            gh release create "$TAG" "$asset" --target "$GITHUB_SHA" --latest=false \
+              --title "Deliuno marketing website — production" \
+              --notes "Independent tested static website assets, consumed by the QNAP website updater. The app deployment uses a separate latest release."
+          else
+            if ! gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq "$name"; then
+              gh release upload "$TAG" "$asset"
+            fi
+          fi
+          # Keep recent versions without ever deleting the just-published artifact.
+          gh release view "$TAG" --json assets --jq '.assets | sort_by(.createdAt) | reverse | .[8:][] | .name' |
+            while IFS= read -r old; do
+              if [ "$old" != "$name" ] && [[ "$old" =~ ^website-[0-9a-f]{40}-[0-9a-f]{64}\.zip$ ]]; then
+                gh release delete-asset "$TAG" "$old" --yes || true
+              fi
+            done

@@ -2,8 +2,18 @@ name: CI and NAS release
 on:
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/website-release.yml'
+      # Workflow-only edits can be verified with workflow_dispatch.
+      - '.github/workflows/release.yml'
   push:
     branches: [main]
+    paths-ignore:
+      - 'website/**'
+      - '.github/workflows/website-release.yml'
+      # Workflow-only edits can be verified with workflow_dispatch.
+      - '.github/workflows/release.yml'
   workflow_dispatch:
 permissions:
   contents: read
