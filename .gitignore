@@ -17,3 +17,10 @@ __pycache__/
 .DS_Store
 .vscode/
 dist/
+
+# Android local build & signing materials
+android/.gradle/
+android/**/build/
+android/local.properties
+*.jks
+*.keystore

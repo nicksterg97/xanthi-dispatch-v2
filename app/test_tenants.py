@@ -95,9 +95,27 @@ class MultiCenterIntegration(unittest.TestCase):
             self.assertEqual({x["id"] for x in state(p)["centers"]},{1,cid})
             self.assertEqual(state(p)["orders"],[])
             login(bd,"driver.b",b_drv["temporary_password"],"Local-test-driver-b-new-952!")
-            post(bd,"/api/shift",{"active":True})
+            bg="/api/driver/background"
+            self.assertFalse(post(bd,bg,{"shift_id":1})["active"])
+            post(b,bg,{"shift_id":1},403)
+            first_shift=post(bd,"/api/shift",{"active":True})["shift_id"]
+            self.assertTrue(post(bd,bg,{"shift_id":first_shift})["active"])
+            self.assertFalse(post(bd,bg,{"shift_id":first_shift+100000})["active"])
+            post(bd,bg,{"shift_id":first_shift,"lat":41},400)
+            self.assertEqual(bd.post(bg,json={"shift_id":first_shift},headers={"X-CSRF-Token":"invalid"}).status_code,403)
+            post(bd,"/api/shift",{"active":False})
+            self.assertFalse(post(bd,bg,{"shift_id":first_shift})["active"])
+            active_shift=post(bd,"/api/shift",{"active":True})["shift_id"]
+            self.assertNotEqual(first_shift,active_shift)
+            self.assertFalse(post(bd,bg,{"shift_id":first_shift})["active"])
             post(b,"/api/assign",{"order_id":b_order,"driver_id":a_drv["id"]},409)
             post(b,"/api/assign",{"order_id":b_order,"driver_id":b_drv["id"]})
+            fix={"shift_id":active_shift,"lat":40.6,"lon":22.9,"accuracy":10,"timestamp":int(main.utc().timestamp()*1000)}
+            result_bg=post(bd,bg,fix)
+            self.assertTrue(result_bg["stored"])
+            self.assertEqual(result_bg["assigned"],[b_order])
+            self.assertFalse(post(bd,bg,fix)["stored"])
+            self.assertIsNone(state(a)["drivers"][0]["lat"])
             tr=post(bd,"/api/tracker",{"enable":True})["identifier"]
             self.assertEqual(bd.post("/gps",json={"id":tr,"lat":40.6,"lon":22.9}).status_code,200)
             self.assertFalse(any(d.get("lat") is not None for d in state(a)["drivers"]))
@@ -115,6 +133,7 @@ class MultiCenterIntegration(unittest.TestCase):
             post(p,"/api/platform/center",{**center,"id":cid,"active":False})
             self.assertEqual(b.get("/api/state").status_code,401)
             self.assertEqual(bd.post("/gps",json={"id":tr,"lat":40.6,"lon":22.9}).status_code,403)
+            post(bd,bg,{"shift_id":active_shift},401)
             self.assertEqual(a.get("/api/state").status_code,200)
             post(p,"/api/platform/center",{**center,"id":cid,"active":True})
             login(b,"admin.b","Local-test-admin-b-new-952!")

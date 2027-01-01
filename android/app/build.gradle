@@ -1,0 +1,30 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'gr.trexantiri.driver'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'gr.trexantiri.driver'
+        minSdk 26
+        targetSdk 35
+        versionCode (System.getenv('ANDROID_VERSION_CODE') ?: '1').toInteger()
+        versionName '1.0.' + versionCode
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    signingConfigs {
+        direct {
+            if (System.getenv('ANDROID_KEYSTORE')) {
+                storeFile file(System.getenv('ANDROID_KEYSTORE'))
+                storePassword System.getenv('ANDROID_STORE_PASSWORD')
+                keyAlias System.getenv('ANDROID_KEY_ALIAS')
+                keyPassword System.getenv('ANDROID_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.direct
+        }
+    }
+}
+dependencies { implementation 'androidx.webkit:webkit:1.12.1' }

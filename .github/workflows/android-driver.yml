@@ -1,0 +1,75 @@
+name: Android Driver APK (direct install)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-driver.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Install Android SDK 35
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Prepare private signing key or temporary pilot key
+        env:
+          PRIVATE_KEYSTORE: ${{ secrets.TREXANTIRI_ANDROID_KEYSTORE_B64 }}
+          PRIVATE_STORE_PASSWORD: ${{ secrets.TREXANTIRI_ANDROID_STORE_PASSWORD }}
+          PRIVATE_KEY_PASSWORD: ${{ secrets.TREXANTIRI_ANDROID_KEY_PASSWORD }}
+          PRIVATE_ALIAS: ${{ secrets.TREXANTIRI_ANDROID_KEY_ALIAS }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          keyfile="$RUNNER_TEMP/trexantiri-signing.jks"
+          if [ -n "$PRIVATE_KEYSTORE" ]; then
+            [ -n "$PRIVATE_STORE_PASSWORD" ] && [ -n "$PRIVATE_KEY_PASSWORD" ] && [ -n "$PRIVATE_ALIAS" ]
+            printf '%s' "$PRIVATE_KEYSTORE" | base64 --decode > "$keyfile"
+            storepass="$PRIVATE_STORE_PASSWORD"; keypass="$PRIVATE_KEY_PASSWORD"; alias="$PRIVATE_ALIAS"; kind=stable
+          else
+            storepass="$(openssl rand -hex 24)"; keypass="$storepass"; alias=pilot; kind=pilot
+            echo "::add-mask::$storepass"
+            keytool -genkeypair -keystore "$keyfile" -storetype PKCS12 -storepass "$storepass" -keypass "$keypass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 3650 -dname 'CN=Trexantiri Pilot'
+          fi
+          {
+            echo "ANDROID_KEYSTORE=$keyfile"
+            echo "ANDROID_STORE_PASSWORD=$storepass"
+            echo "ANDROID_KEY_PASSWORD=$keypass"
+            echo "ANDROID_KEY_ALIAS=$alias"
+            echo "SIGNING_KIND=$kind"
+          } >> "$GITHUB_ENV"
+      - name: Build, lint and verify signed APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle -p android --no-daemon :app:lintRelease :app:assembleRelease
+          mkdir -p apk-output
+          cp android/app/build/outputs/apk/release/app-release.apk apk-output/Trexantiri-Driver.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs apk-output/Trexantiri-Driver.apk
+          (cd apk-output && sha256sum Trexantiri-Driver.apk > Trexantiri-Driver.apk.sha256)
+          printf 'Signing: %s\nCommit: %s\n' "$SIGNING_KIND" "$GITHUB_SHA" > apk-output/build-info.txt
+          if [ "$SIGNING_KIND" = pilot ]; then echo 'Pilot key: reinstall required for future APK with a different signature.' >> apk-output/build-info.txt; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Trexantiri-Driver-APK
+          path: apk-output/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove signing material
+        if: always()
+        run: rm -f "$RUNNER_TEMP/trexantiri-signing.jks"

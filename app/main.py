@@ -394,11 +394,13 @@ def shift(req:Request,b:dict):
         one(c,"SELECT id FROM users WHERE id=%s FOR UPDATE",(u["id"],))
         s=one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL",(u["id"],))
         if b.get("active"):
-            if not s:c.execute("INSERT INTO shifts(driver_id) VALUES(%s)",(u["id"],));audit(c,u["id"],"SHIFT_START")
+            if not s:
+                s=one(c,"INSERT INTO shifts(driver_id) VALUES(%s) RETURNING id",(u["id"],));audit(c,u["id"],"SHIFT_START")
         elif s:
             if one(c,"SELECT id FROM orders WHERE driver_id=%s AND status=ANY(%s)",(u["id"],list(ACTIVE))):fail(409,"Ολοκληρώστε πρώτα τις ενεργές παραγγελίες.")
             c.execute("UPDATE shifts SET ended_at=now() WHERE id=%s",(s["id"],));c.execute("DELETE FROM last_positions WHERE driver_id=%s",(u["id"],));audit(c,u["id"],"SHIFT_END")
-    return {"ok":True}
+            s=None
+    return {"ok":True,"shift_id":s["id"] if s else None}
 @app.post("/api/shift/end")
 def close_shift(req:Request,b:dict):
     with db() as c:
@@ -447,6 +449,27 @@ def browser_gps(req:Request,b:dict):
     with db() as c:
         u=checked(c,req,{"driver"},True);throttle("gps:"+str(u["id"]),90,60)
         return {"stored":save_position(c,u["id"],b.get("lat"),b.get("lon"),b.get("accuracy"),parse_time(b.get("timestamp")),"BROWSER")}
+@app.post("/api/driver/background")
+def driver_background(req:Request,b:dict):
+    """Authenticated Android foreground service; no tracker secret or schema change.
+
+    Bind to the exact active shift. Poll without coordinates for new assignments.
+    Only the existing authenticated-web GPS source code is used for compatibility.
+    """
+    with db() as c:
+        u=checked(c,req,{"driver"},True);throttle("driver-bg:"+str(u["id"]),90,60)
+        shift_id=b.get("shift_id")
+        if type(shift_id) is not int or shift_id<=0:fail(400,"Μη έγκυρη βάρδια.")
+        shift=one(c,"SELECT id FROM shifts WHERE driver_id=%s AND ended_at IS NULL FOR UPDATE",(u["id"],))
+        if not shift or shift["id"]!=shift_id:return {"active":False,"stored":False,"assigned":[]}
+        stored=False
+        if any(k in b for k in ("lat","lon","accuracy","timestamp")):
+            if not all(b.get(k) is not None for k in ("lat","lon","accuracy","timestamp")):fail(400,"Ελλιπές στίγμα GPS.")
+            stamp=b["timestamp"]
+            if type(stamp) not in (int,float) or not math.isfinite(stamp) or not 1e12<=stamp<=4e12:fail(400,"Μη έγκυρη ώρα GPS.")
+            stored=save_position(c,u["id"],b["lat"],b["lon"],b["accuracy"],parse_time(stamp),"BROWSER")
+        assigned=allrows(c,"SELECT id FROM orders WHERE driver_id=%s AND status='ASSIGNED' ORDER BY id",(u["id"],))
+        return {"active":True,"stored":stored,"assigned":[x["id"] for x in assigned]}
 def native_gps(payload):
     loc=payload.get("location")
     data=loc.get("coords",{}) if isinstance(loc,dict) else {}
